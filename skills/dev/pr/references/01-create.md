@@ -9,7 +9,7 @@ Create one draft PR for the current branch.
 ## Steps
 
 1. Run `pr snapshot`; stop if the branch already has a PR. When it returns `exists: false`, run `pr next` to confirm phase 1 (`Create`) and continue without `pr guard`.
-2. Choose the target explicitly, by repository convention, or the default branch. Review the diff and prepare an explicit title and placeholder body file.
+2. Choose the target explicitly, by repository convention, or the default branch. Review the diff and prepare an explicit title and a temporary body file with `## Summary`, `## Changes`, and `## Testing` headings. Do not publish it as the final body; step 5 replaces it.
 3. Publish the branch with `git push -u origin <branch>` when needed. Then check `gh repo view --json viewerPermission`; require `WRITE`, `MAINTAIN`, or `ADMIN` for the active `gh` identity. A successful SSH push does not prove that identity has PR write access.
 4. Create one draft PR with `gh pr create --draft --base <base> --title <title> --body-file <path>`. Do not use `--fill`. Never use `gh auth switch`; never print, log, or store tokens. If the active identity lacks access, stop blocked unless a stored account is the repository owner or matches the SSH push identity and has write access. If using that account, scope its token only to the individual command without displaying it.
 5. After creation, start the PR run with `pr run start --pr <PR-URL> --action create`, then run `/pr description` to write the full body. Route body changes through `pr body [target] --run <id> --file <path>`.
