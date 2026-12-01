@@ -18,6 +18,8 @@ new_env() {
   SB=$(mktemp -d)
   export PI_CODING_AGENT_DIR=$SB/agent AGENTIC_TOOLS_REPO=$REPO PI_BIN=/bin/true PI_IMPROVE_NO_ORCA=1
   unset PI_SELF_IMPROVE_CHILD PI_SELF_IMPROVE_RUN PI_SELF_IMPROVE_ROOT PI_SELF_IMPROVE_HEADLESS PI_IMPROVE_DRY_RUN PI_SELF_IMPROVE PI_IMPROVE_REVIEWER_MODEL
+  # Never reach the real System One API from tests.
+  unset TYPESAFE_API_KEY TYPESAFE_BASE_URL AGENTIC_TOOLS_JEV_MODEL AGENTIC_TOOLS_SYSTEM_ONE
   mkdir -p "$PI_CODING_AGENT_DIR/self-improve"
 }
 
@@ -117,6 +119,75 @@ new_env
 "$P" reflect "$SB/d.json" >/dev/null 2>&1
 fails "same session reflected twice is refused" "$P" reflect "$SB/d.json"
 check "--force repeats a reflection" "$P" reflect "$SB/d.json" --force
+
+# reflect: System One scope gate against a local stub endpoint (never the network).
+# The stub answers p=0.05 for summaries containing OUTSIDE, HTTP 500 for ERROR,
+# a malformed answer for MALFORMED, else p=0.9, and logs one line per request.
+new_env
+STUB_LOG=$SB/stub-requests.log
+node -e '
+const http = require("node:http"), fs = require("node:fs");
+const [portFile, log] = process.argv.slice(1);
+http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => {
+    const b = JSON.parse(body);
+    fs.appendFileSync(log, JSON.stringify({ url: req.url, auth: req.headers.authorization, model: b.model, state: b.state }) + "\n");
+    const s = b.state.report.summary;
+    if (s.includes("ERROR")) { res.writeHead(500); return res.end("{}"); }
+    const noul = s.includes("MALFORMED") ? "high" : s.includes("OUTSIDE") ? 0.05 : 0.9;
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ model: "jev-stub", answers: { inScope: { type: "noul", noul } } }));
+  });
+}).listen(0, "127.0.0.1", function () { fs.writeFileSync(portFile, String(this.address().port)); });
+' "$SB/stub-port" "$STUB_LOG" &
+STUB_PID=$!
+for _ in $(seq 50); do [ -s "$SB/stub-port" ] && break; sleep 0.1; done
+export TYPESAFE_API_KEY=test-key TYPESAFE_BASE_URL="http://127.0.0.1:$(cat "$SB/stub-port")" PI_IMPROVE_MAX_REFLECTIONS_PER_DAY=1
+RUNS="$PI_CODING_AGENT_DIR/self-improve/runs"
+report() { # report <file> <summary>...
+  local f=$1; shift
+  printf '%s\n' "$@" | jq -R '{category:"other",summary:.}' | jq -s '{entries:.}' > "$f"
+}
+requests() { [ -f "$STUB_LOG" ] && wc -l < "$STUB_LOG" || echo 0; }
+state_of() { jq -r --arg i "$1" 'select(.input==$i)|.state' "$RUNS"/*.json 2>/dev/null; }
+
+report "$SB/out.json" "OUTSIDE quota error" "OUTSIDE user project bug"
+skip=$("$P" reflect "$SB/out.json" 2>&1); code=$?
+[ "$code" = 0 ] && echo "$skip" | grep -Fq "reflection skipped (out of scope)" && ok "out-of-scope report exits 0 with a skip message" || bad "out-of-scope report exits 0 with a skip message ($code: $skip)"
+[ "$(state_of "$SB/out.json")" = skipped-scope ] && ok "skip writes a skipped-scope run record" || bad "skip writes a skipped-scope run record"
+jq -s -e --arg i "$SB/out.json" 'map(select(.input==$i))[0].scope | .question=="harness-scope-v1" and .threshold==0.15 and (.entries|map(.p))==[0.05,0.05]' "$RUNS"/*.json >/dev/null && ok "skip record stores question version and probabilities" || bad "skip record stores question version and probabilities"
+[ "$(requests)" = 2 ] && ok "one System One request per report entry" || bad "one System One request per report entry ($(requests))"
+jq -s -e 'all(.[]; .url=="/v1/systemone" and .auth=="Bearer test-key" and .model=="jev-latest" and (.state.report|has("category") and has("summary")))' "$STUB_LOG" >/dev/null && ok "request shape matches the System One contract" || bad "request shape matches the System One contract"
+dry=$("$P" reflect "$SB/out.json" --dry-run 2>&1)
+echo "$dry" | jq -e '.dryRun and .state=="skipped-scope"' >/dev/null && [ "$(ls "$RUNS" | wc -l)" = 1 ] && ok "dry-run reports a skip without a record" || bad "dry-run reports a skip without a record"
+
+report "$SB/in.json" "OUTSIDE provider outage" "skill told the agent to run a removed command"
+check "a report with one in-scope entry starts (skips do not count against the cap of 1)" "$P" reflect "$SB/in.json"
+[ "$(state_of "$SB/in.json")" = started ] && ok "in-scope reflection record is started" || bad "in-scope reflection record is started"
+jq -s -e --arg i "$SB/in.json" 'map(select(.input==$i))[0].scope.skip==false' "$RUNS"/*.json >/dev/null && ok "started record keeps the scope answers" || bad "started record keeps the scope answers"
+
+export PI_IMPROVE_MAX_REFLECTIONS_PER_DAY=10
+report "$SB/err.json" "OUTSIDE quota error" "ERROR"
+check "System One error falls through to the reflection" "$P" reflect "$SB/err.json"
+report "$SB/bad.json" "OUTSIDE quota error" "MALFORMED"
+check "malformed answer falls through to the reflection" "$P" reflect "$SB/bad.json"
+before=$(requests)
+report "$SB/forced.json" "OUTSIDE quota error"
+check "--force bypasses the scope gate" "$P" reflect "$SB/forced.json" --force
+report "$SB/nokey.json" "OUTSIDE quota error"
+check "no TYPESAFE_API_KEY starts the reflection" env -u TYPESAFE_API_KEY "$P" reflect "$SB/nokey.json"
+report "$SB/off.json" "OUTSIDE quota error"
+check "AGENTIC_TOOLS_SYSTEM_ONE=0 starts the reflection" env AGENTIC_TOOLS_SYSTEM_ONE=0 "$P" reflect "$SB/off.json"
+check "session log bypasses the scope gate" "$P" reflect "$FIX"
+[ "$(requests)" = "$before" ] && ok "bypasses make no System One request" || bad "bypasses make no System One request"
+report "$SB/out.json" "skill told the agent to run a removed command"
+check "a skipped source is not deduped: a later in-scope report starts" "$P" reflect "$SB/out.json"
+kill "$STUB_PID" 2>/dev/null; wait "$STUB_PID" 2>/dev/null
+report "$SB/down.json" "OUTSIDE quota error"
+check "unreachable endpoint starts the reflection" "$P" reflect "$SB/down.json"
+unset TYPESAFE_API_KEY TYPESAFE_BASE_URL PI_IMPROVE_MAX_REFLECTIONS_PER_DAY
 
 # sandboxed install is idempotent
 SBH=$(mktemp -d)

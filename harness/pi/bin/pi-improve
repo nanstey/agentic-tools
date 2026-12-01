@@ -264,8 +264,81 @@ function cmdRepo() {
 	process.stdout.write(`${resolveRepo()}\n`);
 }
 
+// ---- System One scope gate -------------------------------------------------
+
+// Minimal TypeSafe System One (Jev) client with the same contract as
+// lib/system-one.ts: resolves to answers by question id, or null (never throws)
+// when TYPESAFE_API_KEY is unset, AGENTIC_TOOLS_SYSTEM_ONE=0, the call fails or
+// times out, or an answer is malformed. Inlined because this file is plain JS.
+const JEV_TIMEOUT_MS = 3000;
+async function jevAsk(state, questions, env = process.env) {
+	const key = env.TYPESAFE_API_KEY;
+	if (!key || env.AGENTIC_TOOLS_SYSTEM_ONE === "0" || typeof fetch !== "function") return null;
+	const base = (env.TYPESAFE_BASE_URL || "https://api.typesafe.ai").replace(/\/+$/, "");
+	const model = env.AGENTIC_TOOLS_JEV_MODEL || "jev-latest";
+	try {
+		const res = await fetch(`${base}/v1/systemone`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+			body: JSON.stringify({ model, state, questions }),
+			signal: AbortSignal.timeout(JEV_TIMEOUT_MS),
+		});
+		if (!res.ok) return null;
+		const answers = (await res.json())?.answers;
+		const result = {};
+		for (const [id, q] of Object.entries(questions)) {
+			const a = answers?.[id];
+			if (q.type === "noul") {
+				if (typeof a?.noul !== "number" || !(a.noul >= 0 && a.noul <= 1)) return null;
+				result[id] = { noul: a.noul };
+			} else if (q.type === "choice") {
+				if (typeof a?.choice !== "string" || !(a.choice in q.criteria) || typeof a.confidence !== "number") return null;
+				result[id] = { choice: a.choice, confidence: a.confidence, probabilities: a.probabilities || {} };
+			} else return null;
+		}
+		return result;
+	} catch {
+		return null;
+	}
+}
+
+// Screens a report.json before a reflection starts: one Noul per entry asks
+// whether the harness caused the problem. Returns a skip verdict only when every
+// entry got an answer at or below the threshold; any missing answer means
+// "reflect as before".
+const SCOPE_QUESTION_VERSION = "harness-scope-v1";
+const SCOPE_SKIP_AT_OR_BELOW = 0.15;
+const SCOPE_QUESTION = {
+	type: "noul",
+	instructions:
+		"An agent filed this report about a problem in its session. Is the problem caused by the agent harness itself: a skill, agent profile, system-prompt rule, tool, extension, installer, or config in the shared harness repo that is wrong, contradictory, stale, or missing?",
+	criteria: {
+		true: "A harness file or tool behaved wrongly or misled the agent, and changing the harness would prevent it.",
+		false:
+			"A bug in the user's own project, a one-off agent or user mistake, a provider outage, quota or rate-limit error, a third-party bug the harness cannot patch, or a preference without a problem.",
+	},
+};
+async function scopeGate(report) {
+	const entries = Array.isArray(report?.entries) ? report.entries.filter((e) => e && (e.category || e.summary)) : [];
+	if (!entries.length) return null;
+	const answers = await Promise.all(
+		entries.map((e) => jevAsk({ report: { category: String(e.category ?? ""), summary: String(e.summary ?? "") } }, { inScope: SCOPE_QUESTION })),
+	);
+	if (answers.some((a) => !a)) return null;
+	const probabilities = answers.map((a) => a.inScope.noul);
+	return {
+		question: SCOPE_QUESTION_VERSION,
+		model: process.env.AGENTIC_TOOLS_JEV_MODEL || "jev-latest",
+		threshold: SCOPE_SKIP_AT_OR_BELOW,
+		entries: entries.map((e, i) => ({ category: String(e.category ?? ""), p: probabilities[i] })),
+		skip: probabilities.every((p) => p <= SCOPE_SKIP_AT_OR_BELOW),
+	};
+}
+// Records that do not count as a reflection for dedupe or the daily cap.
+const notReflected = (r) => r.state === "failed" || r.state === "skipped-scope";
+
 // reflect <report.json|session.jsonl>: start the detached /reflect session.
-function cmdReflect(argv) {
+async function cmdReflect(argv) {
 	const { flags, pos } = parseArgs(argv);
 	const target = pos[0];
 	if (!target) die("usage: pi-improve reflect <report.json|session.jsonl> [--force] [--dry-run]");
@@ -276,9 +349,11 @@ function cmdReflect(argv) {
 
 	// Dedupe per source session: a report names its session; a bare log is its own source.
 	let source = abs;
+	let report = null;
 	if (abs.endsWith(".json")) {
 		try {
-			source = JSON.parse(fs.readFileSync(abs, "utf8")).sessionFile || abs;
+			report = JSON.parse(fs.readFileSync(abs, "utf8"));
+			source = report.sessionFile || abs;
 		} catch {}
 	}
 	const key = sha(source);
@@ -290,19 +365,37 @@ function cmdReflect(argv) {
 	const rec = { id, kind: "reflect", startedAt: new Date().toISOString(), sourceKey: key, source, input: abs, log, backend: "headless", cwd: repo };
 	const argv2 = [PI_BIN, "-p", "--approve", "--name", id, ...modelArgs(REFLECT_MODEL, REFLECT_THINKING), `/reflect ${piArg(abs)}`];
 
+	// Scope gate: a report whose every entry looks unrelated to the harness does
+	// not start a reflection. --force and bare session logs bypass it; no key or
+	// any System One failure falls through to the reflection.
+	const dry = !!flags["dry-run"];
+	const scope = report && !flags.force ? await scopeGate(report) : null;
+	if (scope?.skip) {
+		const skipped = { ...rec, state: "skipped-scope", scope };
+		delete skipped.log;
+		delete skipped.backend;
+		if (dry) return out({ dryRun: true, ...skipped });
+		writeRun(skipped);
+		const ps = scope.entries.map((e) => e.p.toFixed(2)).join(", ");
+		process.stdout.write(
+			`pi-improve: reflection skipped (out of scope): every report entry looks unrelated to the harness (p=${ps}, threshold ${scope.threshold}); run ${id}; use --force to reflect anyway\n`,
+		);
+		return;
+	}
+	if (scope) rec.scope = scope;
+
 	// Check and reserve under one lock: the record is written before any launch,
 	// so a concurrent call sees it and counts against the cap.
 	withLock(() => {
 		const runs = readRuns();
-		const dup = runs.find((r) => r.kind === "reflect" && r.sourceKey === key && r.state !== "failed");
+		const dup = runs.find((r) => r.kind === "reflect" && r.sourceKey === key && !notReflected(r));
 		if (dup && !flags.force) die(`already reflected on this session (${dup.id}); use --force to repeat`, 4);
 		const dayAgo = Date.now() - 24 * 3600 * 1000;
-		const recent = runs.filter((r) => r.kind === "reflect" && r.state !== "failed" && Date.parse(r.startedAt) > dayAgo).length;
+		const recent = runs.filter((r) => r.kind === "reflect" && !notReflected(r) && Date.parse(r.startedAt) > dayAgo).length;
 		if (recent >= MAX_REFLECTIONS_PER_DAY && !flags.force)
 			die(`reflection cap reached (${recent}/${MAX_REFLECTIONS_PER_DAY} in 24h); use --force to override`, 4);
 		if (!flags["dry-run"]) writeRun({ ...rec, state: "starting" });
 	});
-	const dry = !!flags["dry-run"];
 	try {
 		const script = writeLaunchScript(id, { cwd: repo, env: { PI_SELF_IMPROVE_CHILD: "reflect", PI_SELF_IMPROVE_RUN: id }, argv: argv2 }, dry);
 		if (dry) return out({ dryRun: true, ...rec, script, command: argv2 });
@@ -480,7 +573,8 @@ function cmdStatus(argv) {
 	if (!runs.length) return console.log("no self-improve runs yet");
 	for (const r of runs) {
 		const extra = r.kind === "worker" ? `${r.branch} @ ${r.worktree}` : r.source;
-		console.log(`${r.startedAt}  ${r.kind.padEnd(7)} ${r.running ? "RUNNING" : "       "}  ${r.id}\n    ${extra}\n    log: ${r.log}`);
+		const flag = r.running ? "RUNNING" : r.state === "skipped-scope" ? "SKIPPED" : "       ";
+		console.log(`${r.startedAt}  ${r.kind.padEnd(7)} ${flag}  ${r.id}\n    ${extra}${r.log ? `\n    log: ${r.log}` : ""}`);
 	}
 }
 
@@ -556,7 +650,10 @@ function help() {
 	console.log(`pi-improve — Pi harness self-improvement plumbing
 
   reflect <report.json|session.jsonl> [--force] [--dry-run]
-      Start a detached headless Pi session that runs /reflect on that input.
+      Start a detached headless Pi session that runs /reflect on that input. With
+      TYPESAFE_API_KEY set, a report.json whose every entry System One rates as
+      not harness-caused (p <= 0.15) is recorded as skipped-scope instead; --force
+      and session logs bypass the check.
   start <slug> [brief-file|-] [--model M] [--thinking L] [--user-requested "instruction"] [--dry-run]
       Create a worktree of the agentic-tools repo and launch one /improve session
       there (Orca terminal if Orca is reachable, else detached headless).
@@ -569,12 +666,13 @@ function help() {
 Environment: PI_SELF_IMPROVE=0 disables the loop (or touch ${path.join(STATE, "disabled")}),
 AGENTIC_TOOLS_REPO, PI_IMPROVE_{WORKER,REFLECT,REVIEWER}_MODEL, PI_IMPROVE_{WORKER,REFLECT}_THINKING,
 PI_IMPROVE_MAX_REFLECTIONS_PER_DAY, PI_IMPROVE_MAX_WORKERS per reflection (defaults: self-improve.json),
-PI_IMPROVE_NO_ORCA=1, PI_IMPROVE_DRY_RUN=1 (reflect/start only print what they would do), PI_BIN.
+PI_IMPROVE_NO_ORCA=1, PI_IMPROVE_DRY_RUN=1 (reflect/start only print what they would do), PI_BIN,
+TYPESAFE_API_KEY, TYPESAFE_BASE_URL, AGENTIC_TOOLS_JEV_MODEL, AGENTIC_TOOLS_SYSTEM_ONE=0 (scope gate off).
 State: ${STATE}`);
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
 const commands = { reflect: cmdReflect, start: cmdStart, status: cmdStatus, digest: cmdDigest, repo: cmdRepo };
 if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") help();
-else if (commands[cmd]) commands[cmd](rest);
+else if (commands[cmd]) Promise.resolve(commands[cmd](rest)).catch((e) => die(e?.message || String(e)));
 else die(`unknown command: ${cmd} (try: pi-improve help)`, 2);
