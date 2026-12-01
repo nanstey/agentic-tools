@@ -95,7 +95,7 @@ async function agentWorking(r: Run, w: WorktreeItem, key: string, version: strin
   const { deps, store, ctx } = r;
   try {
     const id = parseWorktrees(await deps.orcaWorktrees(), []).find((x) => x.path === w.path)?.id;
-    if (!id) return false;
+    if (!id) throw new Error("worktree is not listed with an Orca id");
     const agents = await deps.orcaAgents();
     if (!agents.ok) throw new Error(agents.stderr.trim() || "orca-ide agent list failed");
     return parseAgents(agents.stdout).some((a) => a.worktreeId === id && a.state === "working");
