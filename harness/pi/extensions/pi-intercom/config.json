@@ -1,6 +1,6 @@
 {
   "enabled": true,
-  "inboundTrigger": "replies",
+  "inboundTrigger": "always",
   "confirmSend": false,
   "replyHint": true
 }
