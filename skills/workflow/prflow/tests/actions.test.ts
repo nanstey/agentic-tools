@@ -85,6 +85,26 @@ describe("cleanup action", () => {
       assert.equal((await runTick(w, s, { worktrees: true })).stdout, "");
     });
 
+  it("waits while an agent in the worktree is working, then archives once it is idle", async () => {
+    const s = tempStore();
+    const agent = { orcaSessionId: "s1", kind: "chat", agent: "pi", state: "working", worktreeId: "wt-a", paneKey: "" };
+    const w = merged({ worktrees: [{ ...wtRow("/w/a"), id: "wt-a" }], agents: [agent] });
+    assert.doesNotMatch((await runTick(w, s, { worktrees: true })).stdout, /archived|needs-decision/);
+    assert.deepEqual(w.effects, []);
+    assert.equal(s.openDispatches().length, 0);
+    agent.state = "waiting";
+    w.clock += 15 * MIN;
+    assert.match((await runTick(w, s, { worktrees: true })).stdout, /archived Acme\/x#5 cleanup #1/);
+    assert.deepEqual(w.effects, ["archive /w/a", "delete-branch b5"]);
+  });
+
+  it("asks once and keeps the worktree when agent state cannot be read", async () => {
+    const s = tempStore();
+    const w = merged({ worktrees: [{ ...wtRow("/w/a"), id: "wt-a" }], orcaFails: { agents: "agent_list_failed" } });
+    assert.match((await runTick(w, s, { worktrees: true })).stdout, /needs-decision Acme\/x#5 cleanup: PR MERGED; cannot read agent state in worktree \/w\/a: agent_list_failed\. prflow will not archive it/);
+    assert.deepEqual(w.effects, []);
+  });
+
   it("dry run announces the archive command and archives nothing", async () => {
     const s = tempStore();
     const w = merged();

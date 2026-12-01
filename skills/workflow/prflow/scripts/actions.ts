@@ -86,6 +86,25 @@ export function dryRunSlot(r: Pick<Run, "store" | "ctx">, ref: string): boolean 
 /** Dispatch version for a cleanup: PR state plus the worktree path (one PR may have several). */
 export const cleanupVersion = (c: Classification, w: WorktreeItem): string => `${c.version}:${w.path}`;
 
+/**
+ * True when an agent in an ordinary worktree is mid-turn (Orca state `working`),
+ * or its state cannot be read. A merged PR does not end the agent's work, so
+ * cleanup waits for a later tick. A failed read also asks once.
+ */
+async function agentWorking(r: Run, w: WorktreeItem, key: string, version: string): Promise<boolean> {
+  const { deps, store, ctx } = r;
+  try {
+    const id = parseWorktrees(await deps.orcaWorktrees(), []).find((x) => x.path === w.path)?.id;
+    if (!id) return false;
+    const agents = await deps.orcaAgents();
+    if (!agents.ok) throw new Error(agents.stderr.trim() || "orca-ide agent list failed");
+    return parseAgents(agents.stdout).some((a) => a.worktreeId === id && a.state === "working");
+  } catch (e) {
+    once(store, ctx.now, `ask:cleanup-agents:${key}:${version}`, "needs-decision", { type: "needs-decision", item: key, version, kind: "cleanup", detail: `PR ${w.pr.state}; cannot read agent state in worktree ${w.path}: ${(e as Error).message}. prflow will not archive it` });
+    return true;
+  }
+}
+
 async function cleanup(r: Run, w: WorktreeItem): Promise<void> {
   const { deps, store, ctx } = r;
   const c = classifyWorktree(w);
@@ -115,7 +134,7 @@ async function cleanup(r: Run, w: WorktreeItem): Promise<void> {
       once(store, ctx.now, `ask:cleanup-sessions:${c.key}:${version}`, "needs-decision", { type: "needs-decision", item: c.key, version, kind: "cleanup", detail: `PR ${w.pr.state}; cannot verify sessions in review worktree ${w.path}: ${(e as Error).message}. prflow will not archive it` });
       return;
     }
-  }
+  } else if (await agentWorking(r, w, c.key, version)) return;
   // Fresh checks right before acting; unknown counts as not clean.
   const dirty = await deps.gitDirty(w.path);
   const reviewBranch = isReviewBranch(w.branch);
