@@ -44,7 +44,7 @@ Board status ids come from `taskStatus.statuses` and `prflow.review.statuses`. S
 A prflow dispatch in state `planned` with a live or no lease has a brief that is not delivered yet: its worktree's Pi session was busy, or the dispatch is a retry or was interrupted. Only `prflow tick` delivers it, so the precheck must start a run when a tick would succeed. `prflow status --sessions` reads the worktree's Pi sessions and adds a `delivery` to each such dispatch: `deliverable` true (the next tick messages, interrupts, or launches), false (a busy session, a pause, a dry run, or the review cap), or null (Orca or the config unreadable), with `why`. The precheck keeps `<state>/waiting.json`, keyed by dispatch id and attempt, and adds a brief to the `prflow briefs waiting` section only when:
 
 - it is **new** (a new dispatch or attempt), so the bot sees it once;
-- it became **deliverable**: its busy session went idle, or `busyWaitMinutes` ran out so prflow will interrupt it;
+- it became **deliverable**: its busy session went idle, or `busyWaitMinutes` ran out so prflow will interrupt it (Pi briefs only; a review brief waits for an idle worktree);
 - it is **still waiting** while deliverable or unknown an hour after it was last reported (the last run did not deliver it).
 
 A brief that keeps waiting on a busy session stays silent: prflow reports it deliverable once the session is idle or the busy wait ends, and an expired lease makes it due. This starts one run per change instead of one every tick for the same stuck brief. An unreadable status leaves `waiting.json` unchanged.

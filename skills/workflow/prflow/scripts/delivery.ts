@@ -3,9 +3,11 @@
  * brief or a reviewer brief not yet delivered), whether the next `prflow tick`
  * would deliver it. Read-only: it reads Orca sessions (`agent list`,
  * `terminal list`) and applies the same target rule as the tick
- * (`chooseTarget`), the pause switches, and the dry runs. It never writes
+ * (`chooseTarget`; a review also waits while any session is busy), the pause
+ * switches, and the dry runs. It never writes
  * prflow state.
  */
+import { isBusy } from "./adapters/orca.ts";
 import { chooseTarget, isAgentKind, OrcaView } from "./agents.ts";
 import type { Config } from "./core/config.ts";
 import { MINUTE_MS } from "./core/rails.ts";
@@ -48,6 +50,9 @@ export async function deliveryOf(d: Dispatch, s: StatusLike, view: OrcaView, cfg
   } catch (e) {
     return { deliverable: null, why: `cannot read Pi sessions: ${message(e)}` };
   }
+  // A reviewer tick never interrupts: it resets the review worktree only when no session is busy (startReviewer).
+  const busy = review ? sessions.find(isBusy) : undefined;
+  if (busy) return { deliverable: false, why: `Pi session ${busy.handle} is ${busy.state}; a review waits until no session in its worktree is busy` };
   const t = chooseTarget(sessions, d.restartHandle ?? d.sessionHandle, {
     reuse: !!d.restartHandle,
     waitedMs: d.waitSince !== null ? now - d.waitSince : 0,

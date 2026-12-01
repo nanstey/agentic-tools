@@ -45,6 +45,16 @@ describe("status --sessions: planned brief delivery", () => {
     assert.deepEqual(await deliveries(s, w, live(), T0 + 45 * MIN), [{ deliverable: true, why: "next tick interrupts Pi session term_a" }]);
   });
 
+  it("keeps a review waiting while any session is busy, even past busyWaitMinutes, because the review tick never interrupts", async () => {
+    const s = tempStore();
+    const d = s.createDispatch("Acme/x#5", "c0ffee11", "review-requested", T0);
+    s.patchDispatch(d.id, { worktree: WT, brief: "# brief", waitSince: T0, leaseUntil: T0 + 90 * MIN }, T0);
+    const w = world({ terminals: { [WT]: [term("term_a", "t1")] }, agents: [agent("s1", "t1", "working")] });
+    assert.deepEqual(await deliveries(s, w, live(), T0 + 50 * MIN), [{ deliverable: false, why: "Pi session term_a is working; a review waits until no session in its worktree is busy" }]);
+    w.agents = [agent("s1", "t1", "done")];
+    assert.equal((await deliveries(s, w, live(), T0 + 60 * MIN))[0]?.deliverable, true);
+  });
+
   it("launches when the worktree has no Pi session", async () => {
     assert.deepEqual(await deliveries(waiting(), world(), live(), T0), [{ deliverable: true, why: "next tick launches a Pi session" }]);
   });
