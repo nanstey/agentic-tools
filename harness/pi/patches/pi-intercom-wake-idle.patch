@@ -1,0 +1,10 @@
+--- a/index.ts
++++ b/index.ts
+@@ -2121,6 +2121,7 @@
+     label: "Intercom",
+     description: `Send a message to another pi session running on this machine.
+ Use this to communicate findings, request help, or coordinate work with other sessions.
++With inboundTrigger set to "always" (the harness setting), inbound messages trigger a turn when the receiving session is idle.
+ 
+ Target a session by name, full session ID, or the short id shown in parentheses
+ by "list" (a leading prefix of the ID is enough). Prefer the short id when two
