@@ -63,6 +63,30 @@ test("snapshot returns complete normalized PR metadata", async () => {
   const result = await execute(["snapshot", "7"], runner) as { snapshot: { owner: string; headRefOid: string; stack: unknown } };
   assert.equal(result.snapshot.owner, "own"); assert.equal(result.snapshot.headRefOid, head); assert.equal(result.snapshot.stack, null);
 });
+test("snapshot ownership follows authorship while fork records repository location", async () => {
+  for (const scenario of [
+    { author: "me", crossRepository: true, owner: "own", role: "author", fork: true },
+    { author: "someone-else", crossRepository: true, owner: "fork", role: "reviewer", fork: true },
+    { author: "someone-else", crossRepository: false, owner: "other", role: "reviewer", fork: false },
+    { author: "me", crossRepository: false, owner: "own", role: "author", fork: false },
+  ]) {
+    const { runner: baseRunner } = fixture();
+    const runner: CommandRunner = async (command, args, env, cwd) => {
+      const result = await baseRunner(command, args, env, cwd);
+      if (command === "gh" && args[0] === "pr" && args[1] === "view" && !args.includes("number,url")) {
+        const detail = JSON.parse(result.stdout) as Record<string, unknown>;
+        detail.author = { login: scenario.author };
+        detail.isCrossRepository = scenario.crossRepository;
+        return { ...result, stdout: JSON.stringify(detail) };
+      }
+      return result;
+    };
+    const result = await execute(["snapshot", "7"], runner) as { snapshot: { owner: string; role: string; fork: boolean } };
+    assert.equal(result.snapshot.owner, scenario.owner);
+    assert.equal(result.snapshot.role, scenario.role);
+    assert.equal(result.snapshot.fork, scenario.fork);
+  }
+});
 test("snapshot fetches later review, comment, thread, and check pages", async () => {
   const { runner: baseRunner, calls } = fixture();
   const runner: CommandRunner = async (command, args, env, cwd) => {
@@ -320,7 +344,7 @@ test("cleanup blocks foreign PRs and dirty worktrees", async () => {
     }
     return result;
   };
-  await assert.rejects(() => execute(["cleanup", "7", "--run", mergeRun.run.id], fork), /owner=fork/);
+  await assert.rejects(() => execute(["cleanup", "7", "--run", mergeRun.run.id], fork), /owner=own, fork=true/);
   const dirty: CommandRunner = async (command, args, env, cwd) => {
     if (command === "git" && args[0] === "status" && args[1] === "--porcelain") return { ok: true, stdout: "?? lost.txt\\n", stderr: "" };
     const result = await baseRunner(command, args, env, cwd);

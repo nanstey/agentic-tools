@@ -132,7 +132,8 @@ async function stackMetadata(repo: string, number: number, runner: CommandRunner
 }
 function snapshotOwner(detail: Record<string, unknown>, login: string): "own" | "other" | "fork" {
   const author = isRecord(detail.author) && typeof detail.author.login === "string" ? detail.author.login : "";
-  return detail.isCrossRepository === true ? "fork" : author === login ? "own" : "other";
+  if (author === login) return "own";
+  return detail.isCrossRepository === true ? "fork" : "other";
 }
 export async function snapshot(target: string | undefined, runner: CommandRunner): Promise<Snapshot> {
   const identity = await initialPr(target, runner);
@@ -144,7 +145,7 @@ export async function snapshot(target: string | undefined, runner: CommandRunner
   validateBranchIdentity(detail);
   const owner = snapshotOwner(detail, identity.login);
   const stack = await stackMetadata(identity.repo, identity.number, runner);
-  return { ...basic, state: typeof detail.state === "string" ? detail.state : basic.state, role: owner === "own" ? "author" : "reviewer", owner, fork: owner === "fork", author, headRefName: detail.headRefName as string, headRefOid: detail.headRefOid as string, baseRefName: detail.baseRefName as string, baseRefOid: detail.baseRefOid as string, stack, body: typeof detail.body === "string" ? detail.body : "" };
+  return { ...basic, state: typeof detail.state === "string" ? detail.state : basic.state, role: owner === "own" ? "author" : "reviewer", owner, fork: detail.isCrossRepository === true, author, headRefName: detail.headRefName as string, headRefOid: detail.headRefOid as string, baseRefName: detail.baseRefName as string, baseRefOid: detail.baseRefOid as string, stack, body: typeof detail.body === "string" ? detail.body : "" };
 }
 export async function refresh(pr: Snapshot, runner: CommandRunner): Promise<Snapshot> { return snapshot(pr.url, runner); }
 function validateBranchIdentity(detail: Record<string, unknown>): void {

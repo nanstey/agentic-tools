@@ -7,7 +7,7 @@ export async function guard(pr: Snapshot, runner: CommandRunner, allowAhead = fa
   const head = await invoke(runner, "git", ["rev-parse", "HEAD"], { cwd: root });
   const status = await invoke(runner, "git", ["status", "--porcelain"], { cwd: root });
   const headMatches = await matchesExpectedHead(pr, head, runner, root, allowAhead, requireHead);
-  if (invalidGuardState(pr, branch, status, headMatches)) blocked("working tree guard", `owner=${pr.owner}, branch=${branch}, HEAD=${head}, dirty=${Boolean(status)}`, "own PR head on a clean matching checkout");
+  if (invalidGuardState(pr, branch, status, headMatches)) blocked("working tree guard", `owner=${pr.owner}, fork=${pr.fork}, branch=${branch}, HEAD=${head}, dirty=${Boolean(status)}`, "own PR head on a clean matching checkout");
   return { guard: "passed", pr: pr.url };
 }
 async function matchesExpectedHead(pr: Snapshot, head: string, runner: CommandRunner, root: string, allowAhead: boolean, requireHead: boolean): Promise<boolean> {
@@ -23,7 +23,7 @@ async function containsPrHead(pr: Snapshot, runner: CommandRunner, root: string)
 }
 export async function draft(pr: Snapshot, runId: string, runner: CommandRunner): Promise<{ drafted: true; head: string }> {
   requireRun(runId); getRun(pr, runId);
-  if (pr.owner !== "own" || pr.fork) blocked("draft conversion", `owner=${pr.owner}`, "an own PR");
+  if (pr.owner !== "own" || pr.fork) blocked("draft conversion", `owner=${pr.owner}, fork=${pr.fork}`, "an own PR");
   if (!pr.isDraft) await invoke(runner, "gh", ["pr", "ready", String(pr.number), "--repo", pr.repo, "--undo"], { write: "draft" });
   const refreshed = await refresh(pr, runner);
   if (!refreshed.isDraft || refreshed.headRefOid !== pr.headRefOid) blocked("draft conversion", "draft state or head did not confirm", "PR draft at unchanged head");
@@ -44,7 +44,7 @@ async function protectPushTarget(pr: Snapshot | null, target: string | undefined
   if (branch === defaultBranch) blocked("protected branch", branch, "a non-default feature branch");
 }
 async function validatePushOwnerAndDraft(pr: Snapshot, runId: string, args: string[], runner: CommandRunner): Promise<void> {
-  if (pr.owner !== "own" || pr.fork) blocked("push ownership", `owner=${pr.owner}`, "an own PR");
+  if (pr.owner !== "own" || pr.fork) blocked("push ownership", `owner=${pr.owner}, fork=${pr.fork}`, "an own PR");
   const lease = args.some((arg) => arg === "--force-with-lease" || arg.startsWith("--force-with-lease="));
   await guard(pr, runner, true, !lease);
   if (lease) {
