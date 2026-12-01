@@ -1,7 +1,7 @@
 ---
 name: prflow
 description: "Watches open PRs, review requests, and leftover worktrees across accounts: classifies each, keeps a ledger behind safety rails, keeps worktree board columns in step with their PRs, unblocks Blocked cards, archives unused merged worktrees, and hands PR work and review drafting to Pi sessions that run the `pr` skill. Use when asking which PRs need attention, running or scheduling a tick, managing dispatches and pauses, or listing and showing review drafts."
-argument-hint: "[scan|plan|watch|tick|status|pause|resume|recover <id>|review list|review show <draft-id>|import-legacy|config] [--config <path>] [--user <login>] [--owner <login>] [--repo <owner/repo>] [--format text|json] [--no-worktrees] [--item <owner/repo#N>] [--all] [--dry-run]"
+argument-hint: "[scan|plan|watch|tick|status|pause|resume|recover <id>|review list|review show <draft-id>|import-legacy|config] [--config <path>] [--user <login>] [--owner <login>] [--repo <owner/repo>] [--format text|json] [--no-worktrees] [--item <owner/repo#N>] [--all] [--sessions] [--dry-run]"
 user-invocable: true
 disable-model-invocation: false
 ---
@@ -131,7 +131,7 @@ Migration: remove `rerunsPerVersion` from existing configs; prflow rejects unkno
 
 State lives in `${XDG_STATE_HOME:-~/.local/state}/prflow/` (`--state-dir` overrides). See `references/state.md` for the files, tables, event format, dispatch lifecycle, and rails.
 
-- `prflow status [--format json]`: items from the last scan, open dispatches with leases, pauses, backoff, and the last tick.
+- `prflow status [--format json] [--sessions]`: items from the last scan, open dispatches with leases, pauses, backoff, and the last tick. `--sessions` also loads the config, reads the Orca Pi sessions (read-only), and adds a `delivery` (`deliverable` true, false, or null when unknown, and `why`) to each `planned` brief dispatch: whether the next tick delivers it under the same target rule, pauses, dry runs, and review cap (`scripts/delivery.ts`).
 - `prflow pause [--all] [--reason <text>]` pauses prflow: `tick` stops completely until `prflow resume`. `prflow pause --item <owner/repo#N>` pauses one item.
 - `prflow resume` resumes prflow, `--item` one item, `--all` prflow and every paused item.
 - `prflow recover <dispatchId>` gives one dispatch a fresh start: an open one is marked stale (its session is replaced next tick); a failed, stale, or abandoned one is reopened. Attempts and the item's loop breaker count restart at zero, and a pause the dispatch caused is lifted. Use it after fixing what made a dispatch fail or get abandoned.

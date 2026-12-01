@@ -158,6 +158,8 @@ anything (`recovered`); otherwise the lease decides.
 `sessions` holds one row per session handle prflow used, with its dispatch,
 last activity, and state. `prflow status` and the report's In flight group
 show each open dispatch's session handle, state, age, lease, and attempt.
+`prflow status --sessions` adds whether the next tick delivers each planned
+brief and why.
 
 ## Recover by hand
 

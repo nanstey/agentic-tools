@@ -1,0 +1,77 @@
+/**
+ * `prflow status --sessions`: for each open `planned` brief dispatch (a Pi
+ * brief or a reviewer brief not yet delivered), whether the next `prflow tick`
+ * would deliver it. Read-only: it reads Orca sessions (`agent list`,
+ * `terminal list`) and applies the same target rule as the tick
+ * (`chooseTarget`), the pause switches, and the dry runs. It never writes
+ * prflow state.
+ */
+import { chooseTarget, isAgentKind, OrcaView } from "./agents.ts";
+import type { Config } from "./core/config.ts";
+import { MINUTE_MS } from "./core/rails.ts";
+import { REVIEW_KIND } from "./review.ts";
+import type { Dispatch } from "./store.ts";
+import type { TickDeps } from "./tick.ts";
+
+/** `deliverable`: the next tick delivers it (`true`), keeps it waiting (`false`), or unknown (`null`). */
+export interface Delivery {
+  deliverable: boolean | null;
+  why: string;
+}
+
+/** Status fields this module reads. */
+export interface StatusLike {
+  paused: string | null;
+  pausedItems: { item: string }[];
+  openDispatches: Dispatch[];
+}
+
+const isBriefKind = (kind: string): boolean => isAgentKind(kind) || kind === REVIEW_KIND;
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).trim();
+
+/** Whether the next tick would deliver one planned brief dispatch. */
+export async function deliveryOf(d: Dispatch, s: StatusLike, view: OrcaView, cfg: Config, now: number): Promise<Delivery> {
+  if (s.paused !== null) return { deliverable: false, why: `prflow is paused: ${s.paused}` };
+  if (s.pausedItems.some((p) => same(p.item, d.item))) return { deliverable: false, why: `${d.item} is paused` };
+  const review = d.kind === REVIEW_KIND;
+  if (review ? cfg.review.dryRun : cfg.dispatch.dryRun) return { deliverable: false, why: `${review ? "review" : "dispatch"} dry run is on` };
+  if (review) {
+    const running = s.openDispatches.filter((x) => x.kind === REVIEW_KIND && x.state !== "planned").length;
+    if (running >= cfg.review.maxConcurrent) return { deliverable: false, why: `review.maxConcurrent=${cfg.review.maxConcurrent} reached` };
+  }
+  if (!d.worktree)
+    return review ? { deliverable: true, why: "next tick creates the review worktree" } : { deliverable: null, why: "no worktree recorded yet" };
+  let sessions;
+  try {
+    sessions = await view.sessions(d.worktree);
+  } catch (e) {
+    return { deliverable: null, why: `cannot read Pi sessions: ${message(e)}` };
+  }
+  const t = chooseTarget(sessions, d.restartHandle ?? d.sessionHandle, {
+    reuse: !!d.restartHandle,
+    waitedMs: d.waitSince !== null ? now - d.waitSince : 0,
+    busyWaitMs: cfg.rails.busyWaitMinutes * MINUTE_MS,
+  });
+  if (t.do === "wait") return { deliverable: false, why: t.why };
+  if (t.do === "launch") return { deliverable: true, why: "next tick launches a Pi session" };
+  return { deliverable: true, why: `next tick ${t.do === "interrupt" ? "interrupts" : "messages"} Pi session ${t.session.handle}` };
+}
+
+/**
+ * Add `delivery` to every open planned brief dispatch of a `status` result.
+ * `cfg` is the loaded config, or the error that stopped it loading.
+ */
+export async function withDeliveries<S extends StatusLike>(s: S, deps: TickDeps, cfg: Config | Error, now: number): Promise<Omit<S, "openDispatches"> & { openDispatches: (S["openDispatches"][number] & { delivery?: Delivery })[] }> {
+  const view = new OrcaView(deps);
+  const openDispatches: (S["openDispatches"][number] & { delivery?: Delivery })[] = [];
+  for (const d of s.openDispatches) {
+    if (d.state !== "planned" || !isBriefKind(d.kind)) {
+      openDispatches.push(d);
+      continue;
+    }
+    const delivery = cfg instanceof Error ? { deliverable: null, why: `config unavailable: ${message(cfg)}` } : await deliveryOf(d, s, view, cfg, now);
+    openDispatches.push({ ...d, delivery });
+  }
+  return { ...s, openDispatches };
+}
