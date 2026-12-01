@@ -6,8 +6,7 @@
  */
 import type { Judgments } from "../../../../lib/pr/facts.ts";
 import type { PrSnapshot } from "../../../../lib/pr/types.ts";
-import type { Judge } from "../../../../lib/system-one.ts";
-import { QUESTIONS, triageTargets } from "./core/triage.ts";
+import { QUESTIONS, triageTargets, type NoulQuestion } from "./core/triage.ts";
 
 /** Cached answers: probability that the note asks the author to act. */
 export interface JudgmentCache {
@@ -17,7 +16,21 @@ export interface JudgmentCache {
 
 export type Triage = (pr: PrSnapshot) => Promise<Judgments>;
 
-export function makeTriage(judge: Judge, cache: JudgmentCache, now: () => number): Triage {
+/**
+ * The part of `lib/system-one.ts`'s `Judge` this module uses: answers by
+ * question id, or `null`. A noul answer carries `noul`, the probability of yes.
+ */
+export interface NoulJudge {
+  ask(state: unknown, questions: Record<string, NoulQuestion>): Promise<Record<string, unknown> | null>;
+}
+
+/** Probability from a noul answer, or `null` when it is missing or malformed. */
+function noul(a: unknown): number | null {
+  const p = (a as { noul?: unknown } | null | undefined)?.noul;
+  return typeof p === "number" && Number.isFinite(p) && p >= 0 && p <= 1 ? p : null;
+}
+
+export function makeTriage(judge: NoulJudge, cache: JudgmentCache, now: () => number): Triage {
   return async (pr) => {
     const out = new Map<string, number>();
     await Promise.all(
@@ -28,10 +41,10 @@ export function makeTriage(judge: Judge, cache: JudgmentCache, now: () => number
           out.set(t.id, hit);
           return;
         }
-        const a = await judge.ask({ kind: t.kind, body: t.body }, { asks: question });
-        if (!a) return;
-        cache.putJudgment(t.id, version, t.hash, a.asks.noul, now());
-        out.set(t.id, a.asks.noul);
+        const p = noul((await judge.ask({ kind: t.kind, body: t.body }, { asks: question }))?.asks);
+        if (p === null) return;
+        cache.putJudgment(t.id, version, t.hash, p, now());
+        out.set(t.id, p);
       }),
     );
     return out;

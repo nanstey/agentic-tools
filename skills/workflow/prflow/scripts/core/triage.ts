@@ -6,10 +6,16 @@
 import { createHash } from "node:crypto";
 import { APPROVAL_ASKS_AT, asksForChanges, COMMENT_IGNORED_AT, type Judgments } from "../../../../../lib/pr/facts.ts";
 import type { Actor, PrSnapshot } from "../../../../../lib/pr/types.ts";
-import type { NoulQuestion } from "../../../../../lib/system-one.ts";
 import { cleanBody } from "./classify.ts";
 
 export type TriageKind = "approval" | "comment";
+
+/** A System One Noul question, as `lib/system-one.ts` sends it. */
+export interface NoulQuestion {
+  type: "noul";
+  instructions: string;
+  criteria: { true: string; false: string };
+}
 
 /** Versioned questions. Change the version whenever the wording changes, so cached answers are not reused. */
 export const QUESTIONS: Record<TriageKind, { version: string; question: NoulQuestion }> = {

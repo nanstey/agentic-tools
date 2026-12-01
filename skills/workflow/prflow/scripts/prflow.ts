@@ -24,7 +24,7 @@ import { makeWorktreeStatus } from "./worktree-status.ts";
 import { loadTemplates, makeAgentFlow } from "./agents.ts";
 import { loadConfig, SKILL_DIR } from "./config.ts";
 import { makeTriage } from "./triage.ts";
-import { jevFromEnv, offJudge } from "../../../../lib/system-one.ts";
+import { jevFromEnv } from "../../../../lib/system-one.ts";
 
 /** Default watch state file: ${XDG_STATE_HOME:-~/.local/state}/prflow/watch-<name>.txt. */
 function watchStatePath(name: string): string {
@@ -285,10 +285,11 @@ async function main(argv: string[]): Promise<number> {
     }
     return 0;
   }
-  // Feedback triage (System One): only with a key and not switched off; answers are cached in the store.
-  const judge = jevFromEnv(process.env);
+  // Feedback triage (System One): only with a key and not switched off (the same test as `jevFromEnv`),
+  // so cached answers are not used when System One is off. Answers are cached in the store.
+  const triageOn = Boolean(process.env.TYPESAFE_API_KEY?.trim()) && process.env.AGENTIC_TOOLS_SYSTEM_ONE !== "0";
   const withTriage = (store: Store) => {
-    if (judge !== offJudge) deps.triage = makeTriage(judge, store, deps.now);
+    if (triageOn) deps.triage = makeTriage(jevFromEnv(process.env), store, deps.now);
   };
   if (cmd === "tick") {
     const store = Store.open(stateDir);
@@ -327,7 +328,7 @@ async function main(argv: string[]): Promise<number> {
     }
   }
   // scan, plan, and watch share the tick's triage cache, so they report the same feedback.
-  const triageStore = judge !== offJudge ? Store.open(stateDir) : null;
+  const triageStore = triageOn ? Store.open(stateDir) : null;
   try {
     if (triageStore) withTriage(triageStore);
     if (cmd === "watch") return await watch(values.state ?? watchStatePath(values.name), () => scan(deps, cfg));
