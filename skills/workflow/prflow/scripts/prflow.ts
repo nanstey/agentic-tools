@@ -20,6 +20,8 @@ import { makeUnblock } from "./unblock.ts";
 import { makeWorktreeStatus } from "./worktree-status.ts";
 import { loadTemplates, makeAgentFlow } from "./agents.ts";
 import { loadConfig, SKILL_DIR } from "./config.ts";
+import { makeTriage } from "./triage.ts";
+import { jevFromEnv, offJudge } from "../../../../lib/system-one.ts";
 
 /** Default watch state file: ${XDG_STATE_HOME:-~/.local/state}/prflow/watch-<name>.txt. */
 function watchStatePath(name: string): string {
@@ -251,9 +253,15 @@ async function main(argv: string[]): Promise<number> {
     }
     return 0;
   }
+  // Feedback triage (System One): only with a key and not switched off; answers are cached in the store.
+  const judge = jevFromEnv(process.env);
+  const withTriage = (store: Store) => {
+    if (judge !== offJudge) deps.triage = makeTriage(judge, store, deps.now);
+  };
   if (cmd === "tick") {
     const store = Store.open(stateDir);
     try {
+      withTriage(store);
       const dryRun = values["dry-run"] || cfg.actions.dryRun;
       const dispatchDryRun = values["dry-run"] || cfg.dispatch.dryRun;
       const reviewDryRun = values["dry-run"] || cfg.review.dryRun;
@@ -286,18 +294,25 @@ async function main(argv: string[]): Promise<number> {
       store.close();
     }
   }
-  if (cmd === "watch") return watch(values.state ?? watchStatePath(values.name), () => scan(deps, cfg));
-  const result = await scan(deps, cfg);
-  for (const e of result.errors) console.error(`warn: ${e}`);
-  if (cmd === "scan") {
-    console.log(format === "json" ? JSON.stringify(result, null, 2) : renderScan(result));
+  // scan, plan, and watch share the tick's triage cache, so they report the same feedback.
+  const triageStore = judge !== offJudge ? Store.open(stateDir) : null;
+  try {
+    if (triageStore) withTriage(triageStore);
+    if (cmd === "watch") return await watch(values.state ?? watchStatePath(values.name), () => scan(deps, cfg));
+    const result = await scan(deps, cfg);
+    for (const e of result.errors) console.error(`warn: ${e}`);
+    if (cmd === "scan") {
+      console.log(format === "json" ? JSON.stringify(result, (_, v: unknown) => (v instanceof Map ? Object.fromEntries(v) : v), 2) : renderScan(result));
+      return 0;
+    }
+    const all = sortItems(plan(result));
+    const items = values.actionable ? all.filter((c) => c.kind !== "waiting") : all;
+    if (format === "json") console.log(renderPlanJson(items));
+    else if (!values.actionable || items.length) console.log(renderReport(items));
     return 0;
+  } finally {
+    triageStore?.close();
   }
-  const all = sortItems(plan(result));
-  const items = values.actionable ? all.filter((c) => c.kind !== "waiting") : all;
-  if (format === "json") console.log(renderPlanJson(items));
-  else if (!values.actionable || items.length) console.log(renderReport(items));
-  return 0;
 }
 
 main(process.argv.slice(2)).then(

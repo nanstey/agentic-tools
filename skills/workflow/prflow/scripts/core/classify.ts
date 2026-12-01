@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { informationalApproval, summarizeChecks, unansweredFeedback } from "../../../../../lib/pr/facts.ts";
+import { informationalApproval, summarizeChecks, unansweredFeedback, type Judgments } from "../../../../../lib/pr/facts.ts";
+import { triageNotes } from "./triage.ts";
 export { jobId, summarizeChecks, unansweredFeedback } from "../../../../../lib/pr/facts.ts";
 import {
   KIND_PRIORITY,
@@ -38,7 +39,7 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 3)}...`
  * Bodies of informational approvals to show on the report row: each human
  * reviewer's latest submitted review, when it is such an approval with text.
  */
-export function approvalNotes(pr: PrSnapshot, me: string): string[] {
+export function approvalNotes(pr: PrSnapshot, me: string, judgments?: Judgments): string[] {
   const latest = new Map<string, Review>();
   for (const r of pr.reviews) {
     if (r.at === null || r.state === "PENDING" || !human(r.author, me)) continue;
@@ -49,16 +50,16 @@ export function approvalNotes(pr: PrSnapshot, me: string): string[] {
   const notes: string[] = [];
   for (const [login, r] of latest) {
     const text = cleanBody(r.body);
-    if (informationalApproval(r) && text) notes.push(`approved by ${login} ${(r.at ?? "").slice(0, 16).replace("T", " ")}Z: ${clip(text, 400)}`);
+    if (informationalApproval(r, judgments) && text) notes.push(`approved by ${login} ${(r.at ?? "").slice(0, 16).replace("T", " ")}Z: ${clip(text, 400)}`);
   }
   return notes.sort();
 }
 
 /** Every trigger that fires for an own PR, in a fixed order. */
-export function authorTriggers(pr: PrSnapshot, me: string): Trigger[] {
+export function authorTriggers(pr: PrSnapshot, me: string, judgments?: Judgments): Trigger[] {
   if (pr.isDraft) return [];
   const out: Trigger[] = [];
-  const latest = unansweredFeedback(pr, me);
+  const latest = unansweredFeedback(pr, me, judgments);
   if (latest !== null) out.push({ kind: "comments", detail: latest });
   const s = summarizeChecks(pr.checks);
   if (!s.pending) {
@@ -142,9 +143,9 @@ function base(pr: PrSnapshot) {
   };
 }
 
-/** Classify one of the account's own open PRs. */
-export function classifyAuthored(pr: PrSnapshot, me: string): Classification {
-  const triggers = authorTriggers(pr, me);
+/** Classify one of the account's own open PRs. `judgments` refine feedback (see `Judgments`). */
+export function classifyAuthored(pr: PrSnapshot, me: string, judgments?: Judgments): Classification {
+  const triggers = authorTriggers(pr, me, judgments);
   const top = [...triggers].sort((a, b) => rank(TRIGGER_KIND[a.kind]) - rank(TRIGGER_KIND[b.kind]))[0];
   const kind: Kind = top ? TRIGGER_KIND[top.kind] : "waiting";
   const plan = authorPlan(kind, top);
@@ -153,7 +154,7 @@ export function classifyAuthored(pr: PrSnapshot, me: string): Classification {
     kind === "waiting"
       ? `${waitingReason(pr)}; ${checkStatus(pr)}`
       : `${checkStatus(pr)}${others.length ? ` also: ${others.join(", ")}` : ""}`;
-  const notes = approvalNotes(pr, me);
+  const notes = [...approvalNotes(pr, me, judgments), ...triageNotes(pr, me, judgments)];
   return { ...base(pr), kind, triggers, status, ...plan, ...(notes.length ? { notes } : {}) };
 }
 
@@ -227,6 +228,6 @@ export function classifyWorktree(w: WorktreeItem): Classification | null {
   };
 }
 
-export function classify(pr: PrSnapshot, me: string): Classification {
-  return pr.role === "author" ? classifyAuthored(pr, me) : classifyReviewRequest(pr, me);
+export function classify(pr: PrSnapshot, me: string, judgments?: Judgments): Classification {
+  return pr.role === "author" ? classifyAuthored(pr, me, judgments) : classifyReviewRequest(pr, me);
 }

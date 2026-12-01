@@ -7,7 +7,7 @@ All state lives in one directory, `${XDG_STATE_HOME:-~/.local/state}/prflow/`
 
 | File | Purpose |
 | --- | --- |
-| `prflow.db` | SQLite: `items`, `dispatches`, `sessions`, `runs`, `ledger`, `meta` |
+| `prflow.db` | SQLite: `items`, `dispatches`, `sessions`, `runs`, `ledger`, `meta`, `judgments` (cached System One feedback-triage answers) |
 | `paused` | Present while prflow is paused; holds the reason |
 | `events.jsonl` | Append-only event feed for the orchestration layer |
 | `watch-<name>.txt` | `prflow watch` state (unchanged from phase 1) |

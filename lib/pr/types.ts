@@ -49,9 +49,15 @@ export type Check = CheckRun | StatusContext;
 export interface Comment {
   at: string;
   author: Actor;
+  /** GraphQL node id (issue comments only). */
+  id?: string;
+  /** Comment text (issue comments only). */
+  body?: string;
 }
 
 export interface Review {
+  /** GraphQL node id, when fetched. */
+  id?: string;
   /** `null` while the review is still pending (unsubmitted). */
   at: string | null;
   state: string;
