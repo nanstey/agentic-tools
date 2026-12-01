@@ -7,7 +7,7 @@ import type { PrSnapshot } from "../../skills/workflow/prflow/scripts/core/types
 const HEAD = "a".repeat(40);
 const basePr: Pr = {
   number: 7, state: "OPEN", isDraft: false, mergedAt: null, reviewDecision: "APPROVED",
-  mergeStateStatus: "CLEAN", headRefOid: HEAD, checks: [],
+  mergeStateStatus: "CLEAN", headRefOid: HEAD, checks: [], pendingReviewRequests: 0, approvals: 0,
 };
 const baseSnapshot: PrSnapshot = {
   repo: "acme/widgets", number: 7, title: "test", url: "https://github.com/acme/widgets/pull/7",
@@ -17,7 +17,11 @@ const baseSnapshot: PrSnapshot = {
 };
 
 const rows: { name: string; task: Partial<Pr>; flow: Partial<PrSnapshot>; want: string }[] = [
-  { name: "CLEAN with no review required", task: { reviewDecision: "", mergeStateStatus: "CLEAN" }, flow: { reviewDecision: "", mergeStateStatus: "CLEAN" }, want: "done" },
+  { name: "blank decision with an approving review", task: { reviewDecision: "", approvals: 1 }, flow: { reviewDecision: "", reviews: [{ at: "2026-01-01T00:00:00Z", state: "APPROVED", body: "", author: { login: "r", typename: "User" }, commitOid: null }] }, want: "done" },
+  { name: "blank decision, reviewer requested", task: { reviewDecision: "", pendingReviewRequests: 1 }, flow: { reviewDecision: "", reviewRequests: ["r"] }, want: "in-review" },
+  { name: "blank decision, team requested", task: { reviewDecision: "", pendingReviewRequests: 1 }, flow: { reviewDecision: null, reviewRequests: ["team:t"] }, want: "in-review" },
+  { name: "blank decision, no approval", task: { reviewDecision: "" }, flow: { reviewDecision: "" }, want: "in-review" },
+  { name: "APPROVED with a reviewer still requested", task: { pendingReviewRequests: 1 }, flow: { reviewRequests: ["r"] }, want: "done" },
   { name: "HAS_HOOKS and approved", task: { mergeStateStatus: "HAS_HOOKS" }, flow: { mergeStateStatus: "HAS_HOOKS" }, want: "done" },
   { name: "cancelled check", task: { checks: ["cancelled"] }, flow: { checks: [{ typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "CANCELLED", url: null, isRequired: false }] }, want: "in-review" },
   { name: "unanswered feedback", task: { feedback: true }, flow: { role: "author", threads: [{ id: "thread", isResolved: false, comments: [{ at: "2026-01-01T00:00:00Z", author: { login: "reviewer", typename: "User" } }] }] }, want: "needs-attention" },
@@ -40,4 +44,12 @@ test("CANCELLED is distinct from failure in shared check parsing", async () => {
   const { checkState } = await import("../pr-state.ts");
   assert.equal(checkState({ __typename: "CheckRun", status: "COMPLETED", conclusion: "CANCELLED" }), "cancelled");
   assert.equal(checkState({ __typename: "CheckRun", status: "COMPLETED", conclusion: "FAILURE" }), "fail");
+});
+
+test("countApprovals uses each reviewer's latest decisive review", async () => {
+  const { countApprovals } = await import("../pr-state.ts");
+  assert.equal(countApprovals([{ login: "a", state: "APPROVED" }, { login: "a", state: "COMMENTED" }]), 1);
+  assert.equal(countApprovals([{ login: "a", state: "APPROVED" }, { login: "a", state: "CHANGES_REQUESTED" }]), 0);
+  assert.equal(countApprovals([{ login: "a", state: "APPROVED" }, { login: "a", state: "DISMISSED" }]), 0);
+  assert.equal(countApprovals([{ login: "a", state: "APPROVED" }, { login: "b", state: "APPROVED" }]), 2);
 });

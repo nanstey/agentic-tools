@@ -4,7 +4,7 @@
  * out of Blocked once its unblock condition holds), so both apply one rule set.
  */
 
-import { checkState, prColumn, type CheckState } from "./pr-state.ts";
+import { checkState, countApprovals, prColumn, type CheckState } from "./pr-state.ts";
 
 export const STATES = ["paused", "blocked", "in-progress", "needs-attention", "in-review", "done"] as const;
 export type State = (typeof STATES)[number];
@@ -50,6 +50,10 @@ export interface Pr {
   isCrossRepository?: boolean;
   headRefName?: string;
   checks: CheckState[];
+  /** Users and teams still requested to review. */
+  pendingReviewRequests: number;
+  /** Reviewers whose latest submitted review is APPROVED. */
+  approvals: number;
   /** Whether GitHub reports unanswered review feedback; unavailable to gh pr view callers. */
   feedback?: boolean;
 }
@@ -66,7 +70,7 @@ export interface Decision {
 }
 
 
-/** Parse `gh pr view --json number,state,isDraft,mergedAt,reviewDecision,mergeStateStatus,headRefOid,statusCheckRollup`. */
+/** Parse `gh pr view --json number,state,isDraft,mergedAt,reviewDecision,mergeStateStatus,headRefOid,statusCheckRollup,reviewRequests,latestReviews`. */
 export function parsePr(json: string): Pr {
   const raw = JSON.parse(json) as Record<string, unknown>;
   const state = String(raw.state);
@@ -85,6 +89,12 @@ export function parsePr(json: string): Pr {
     ...(typeof raw.isCrossRepository === "boolean" ? { isCrossRepository: raw.isCrossRepository } : {}),
     headRefName: typeof raw.headRefName === "string" ? raw.headRefName : "",
     checks: rollup.map(checkState),
+    pendingReviewRequests: Array.isArray(raw.reviewRequests) ? raw.reviewRequests.length : 0,
+    approvals: countApprovals(
+      (Array.isArray(raw.latestReviews) ? (raw.latestReviews as Record<string, unknown>[]) : []).map((r) => ({
+        login: String((r.author as { login?: string } | null)?.login ?? ""), state: String(r.state ?? ""),
+      })),
+    ),
   };
 }
 

@@ -81,12 +81,12 @@ Each `prflow tick` with worktrees enabled sets every development worktree's Orca
 | State | Column |
 | --- | --- |
 | An agent session in the worktree is `working` (`orca-ide agent list`, any agent), or an open prflow dispatch targets it. Wins over every row below | In Progress |
-| PR merged, or open with no failing, pending, or cancelled checks; empty or `APPROVED` review decision; merge state `CLEAN` or `HAS_HOOKS` | Done |
+| PR merged, or open with no failing, pending, or cancelled checks; merge state `CLEAN` or `HAS_HOOKS`; and review decision `APPROVED`, or empty with no requested reviewer (user or team) and at least one latest review `APPROVED` | Done |
 | PR closed unmerged, or open with a failing check, `DIRTY`, `CHANGES_REQUESTED`, or unanswered review feedback | Needs Attention |
-| Any other open PR, including pending or cancelled checks | In Review |
+| Any other open PR, including pending or cancelled checks, or an empty review decision with a reviewer still requested or no approval yet | In Review |
 | No PR, or a draft PR, and nothing running | Left as is |
 
-The open-PR board rule is shared with orca-task-status in `lib/pr-state.ts` (`prColumn`); prflow supplies its unanswered-feedback result. The PR is the scanned open PR linked to the worktree in Orca, else the one on its branch, or the closed PR the cleanup scan found. Status ids come from `taskStatus.statuses` (`in-progress`, `in-review`, `done`, `needs-attention`); a target with no id gets one `needs-decision`.
+The open-PR board rule is shared with orca-task-status in `lib/pr-state.ts` (`prColumn`); prflow supplies its unanswered-feedback result, requested reviewers, and reviews. An empty review decision means GitHub requires no review, so it is not approval on its own. The PR is the scanned open PR linked to the worktree in Orca, else the one on its branch, or the closed PR the cleanup scan found. Status ids come from `taskStatus.statuses` (`in-progress`, `in-review`, `done`, `needs-attention`); a target with no id gets one `needs-decision`.
 
 - **Skip:** the main checkout, review worktrees (`prflow-review/`, which [Review Drafts](#review-drafts) keep in their own columns), cards in the Blocked or Paused column, repos no account covers, ignored repos (see [Configuration](#configuration)), and items paused with `prflow pause --item`. An unreadable agent list moves nothing that tick.
 - **Write:** only when the column changes, as `orca-ide worktree set --worktree id:<id> --workspace-status <id> --json`. The card's comment and unread flag stay. Each move emits a `worktree-status` event (`<path>: <old> -> <new> (<reason>)`); a failed write emits one `action-failed` per target and is retried each tick.

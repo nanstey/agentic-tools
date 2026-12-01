@@ -53,10 +53,11 @@ The CLI reads `gh pr view <branch> --repo <owner/repo>` with the shared-config a
 | PR closed without merging, uncommitted changes, local `HEAD` not equal to the PR head, or draft PR | `needs-attention` |
 | For an open, non-draft PR: failing check, `DIRTY`, `CHANGES_REQUESTED`, or unanswered review feedback | `needs-attention` |
 | Pending or cancelled checks (unless another attention condition applies) | `in-review` |
-| No pending, cancelled, or failing checks; review decision is empty or `APPROVED`; merge state is `CLEAN` or `HAS_HOOKS` | `done` |
-| Otherwise (review required, branch behind, unknown) | `in-review` |
+| Review decision is empty and a reviewer (user or team) is still requested | `in-review` (waiting for review) |
+| No pending, cancelled, or failing checks; merge state is `CLEAN` or `HAS_HOOKS`; and review decision is `APPROVED`, or empty with no requested reviewer and at least one latest review `APPROVED` | `done` |
+| Otherwise (review required, empty decision with no approval, branch behind, unknown) | `in-review` |
 
-The shared open-PR rule is implemented in `lib/pr-state.ts` (`prColumn`) and also drives prflow's worktree status. `gh pr view` does not provide unanswered-feedback detection here, so orca-task-status passes `feedback: false`.
+The shared open-PR rule is implemented in `lib/pr-state.ts` (`prColumn`) and also drives prflow's worktree status. `gh pr view` does not provide unanswered-feedback detection here, so orca-task-status passes `feedback: false`. An empty review decision means GitHub requires no review (for example, no branch protection), not that the PR is approved, so it counts as ready only after an approval and with no outstanding request. The CLI reads `reviewRequests` and `latestReviews` from `gh pr view` for this.
 
 A `gh` failure other than "no pull requests found" exits 1 and writes nothing. Then choose the state yourself and run `set <state>`.
 
