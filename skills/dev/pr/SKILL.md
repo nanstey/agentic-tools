@@ -50,91 +50,34 @@ Delegated phases authorize against the lifecycle row, or the automerge row for a
 | Action | Mode | Own | Other | Fork |
 | --- | --- | --- | --- | --- |
 | lifecycle | none | create-pr, convert-draft, convert-ready, rerun-check, rerequest, attach, edit-body, push, resolve-threads, post-comment, react | react | react |
-| lifecycle | fix | — | — | — |
-| lifecycle | comment | — | — | — |
-| lifecycle | report | — | — | — |
 | lifecycle | force | create-pr, convert-draft, convert-ready, rerun-check, rerequest, attach, edit-body, push, resolve-threads, post-comment, react | react | react |
 | info | none | — | — | — |
-| info | fix | — | — | — |
-| info | comment | — | — | — |
-| info | report | — | — | — |
-| info | force | — | — | — |
 | create | none | create-pr, edit-body | — | — |
-| create | fix | — | — | — |
-| create | comment | — | — | — |
-| create | report | — | — | — |
-| create | force | — | — | — |
 | push | none | push, edit-body, convert-draft | — | — |
-| push | fix | — | — | — |
-| push | comment | — | — | — |
-| push | report | — | — | — |
-| push | force | — | — | — |
 | description | none | edit-body, convert-draft | — | — |
-| description | fix | — | — | — |
-| description | comment | — | — | — |
-| description | report | — | — | — |
-| description | force | — | — | — |
 | screenshots | none | edit-body, attach, convert-draft | — | — |
-| screenshots | fix | — | — | — |
-| screenshots | comment | — | — | — |
-| screenshots | report | — | — | — |
-| screenshots | force | — | — | — |
 | rebase | none | push, edit-body, convert-draft | — | — |
-| rebase | fix | — | — | — |
-| rebase | comment | — | — | — |
-| rebase | report | — | — | — |
-| rebase | force | — | — | — |
 | restack | none | push, edit-body, convert-draft | — | — |
-| restack | fix | — | — | — |
-| restack | comment | — | — | — |
-| restack | report | — | — | — |
-| restack | force | — | — | — |
 | split | none | push, edit-body, create-pr, convert-draft | — | — |
-| split | fix | — | — | — |
-| split | comment | — | — | — |
-| split | report | — | — | — |
-| split | force | — | — | — |
 | stack | none | push, edit-body, create-pr, stack-link, convert-draft | — | — |
-| stack | fix | — | — | — |
-| stack | comment | — | — | — |
-| stack | report | — | — | — |
-| stack | force | — | — | — |
 | ci | none | push, edit-body, rerun-check, convert-draft | — | — |
-| ci | fix | — | — | — |
-| ci | comment | — | — | — |
-| ci | report | — | — | — |
-| ci | force | — | — | — |
+| ci | fix | push, edit-body, rerun-check, convert-draft | — | — |
 | review | none | — | post-review, react | post-review, react |
 | review | fix | push, edit-body, convert-draft | — | — |
 | review | comment | — | post-review, react | post-review, react |
 | review | report | — | — | — |
-| review | force | — | — | — |
 | comments | none | push, post-comment, resolve-threads, rerequest, edit-body, convert-draft | — | — |
-| comments | fix | — | — | — |
-| comments | comment | — | — | — |
-| comments | report | — | — | — |
-| comments | force | — | — | — |
+| comments | fix | push, post-comment, resolve-threads, rerequest, edit-body, convert-draft | — | — |
 | verification | none | — | — | — |
 | verification | fix | edit-body, push, convert-draft | — | — |
 | verification | comment | — | post-comment | post-comment |
 | verification | report | — | — | — |
-| verification | force | — | — | — |
 | ready | none | convert-ready | — | — |
-| ready | fix | — | — | — |
-| ready | comment | — | — | — |
-| ready | report | — | — | — |
 | ready | force | convert-ready | — | — |
 | merge | none | merge | — | — |
-| merge | fix | — | — | — |
-| merge | comment | — | — | — |
-| merge | report | — | — | — |
 | merge | force | merge | — | — |
 | automerge | none | create-pr, convert-draft, convert-ready, rerun-check, rerequest, attach, edit-body, push, resolve-threads, post-comment, react, merge | — | — |
-| automerge | fix | — | — | — |
-| automerge | comment | — | — | — |
-| automerge | report | — | — | — |
 | automerge | force | create-pr, convert-draft, convert-ready, rerun-check, rerequest, attach, edit-body, push, resolve-threads, post-comment, react, merge | — | — |
-
 ## Decision ladder
 Never ask the user a question or wait for approval. Choose explicit input, repository policy, documented default, then judgment:
 

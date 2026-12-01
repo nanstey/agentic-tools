@@ -43,6 +43,13 @@ test("convert-ready restoration is limited to a drafted own-PR run", () => {
   assert.ok(!authorize("comments", "none", "fork", true).includes("convert-ready (restore)"));
 });
 
+test("fix modes authorize own-PR CI and comment repairs while unsupported modes reject", () => {
+  assert.deepEqual(authorize("comments", "fix", "own"), ["push", "post-comment", "resolve-threads", "rerequest", "edit-body", "convert-draft"]);
+  assert.deepEqual(authorize("ci", "fix", "own"), ["push", "edit-body", "rerun-check", "convert-draft"]);
+  assert.deepEqual(authorize("verification", "report", "own"), []);
+  assert.throws(() => authorize("info", "fix", "own"), /unsupported/);
+});
+
 test("stack never mutates another author's PR", () => {
   assert.deepEqual(authorize("stack", "none", "other"), []);
   assert.deepEqual(authorize("stack", "none", "fork"), []);

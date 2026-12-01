@@ -130,6 +130,11 @@ test("authorization returns per-owner mutation allowances", async () => {
   const fork = await execute(["authorize", "review", "--owner", "fork"], runner) as { allowed: string[] };
   assert.deepEqual(own.allowed, []); assert.ok(other.allowed.includes("post-review")); assert.ok(fork.allowed.includes("post-review"));
 });
+test("run start rejects unsupported action modes before creating a run", async () => {
+  const { runner } = fixture();
+  await assert.rejects(() => execute(["run", "start", "--pr", "7", "--action", "info", "--mode", "fix"], runner), /authorization mode.*unsupported/);
+  await assert.rejects(() => execute(["run", "start", "--pr", "7", "--action", "comments", "--mode", "unknown"], runner), /authorization mode/);
+});
 test("next uses snapshot, git, policy, reviewer, and run facts deterministically", async () => {
   const { runner } = fixture();
   const first = await execute(["next", "7", "--run", "fixture-run"], runner);
