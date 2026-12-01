@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { unansweredFeedback } from "../../../../lib/pr/facts.ts";
 import type { Actor, Comment, PrSnapshot, Review } from "../../../../lib/pr/types.ts";
-import type { Judge, Question } from "../../../../lib/system-one.ts";
 import type { BriefFacts } from "../scripts/adapters/gh.ts";
 import { feedbackItems } from "../scripts/core/brief.ts";
 import { classify, version } from "../scripts/core/classify.ts";
@@ -13,7 +12,7 @@ import { bodyHash, QUESTIONS, triageNotes, triageTargets } from "../scripts/core
 import { openPrColumn } from "../scripts/core/worktree-status.ts";
 import { plan, scan, type Deps } from "../scripts/scan.ts";
 import { Store } from "../scripts/store.ts";
-import { makeTriage, type JudgmentCache } from "../scripts/triage.ts";
+import { makeTriage, type JudgmentCache, type NoulJudge } from "../scripts/triage.ts";
 import { ME, prResponse } from "./fixtures.ts";
 import { DEFAULT_ACTIONS, DEFAULT_DISPATCH, DEFAULT_LIMIT, DEFAULT_RAILS, DEFAULT_REVIEW, DEFAULT_WORKTREE_STATUS, type Config } from "../scripts/core/config.ts";
 
@@ -47,12 +46,12 @@ const P = new Map([...APPROVALS, ...COMMENTS].map((x) => [x.body, x.p]));
 
 /** Fake judge: answers by body; records every ask. `null` for unknown bodies. */
 function fakeJudge(answers = P) {
-  const asked: { state: unknown; questions: Record<string, Question> }[] = [];
-  const judge: Judge = {
+  const asked: { state: unknown; questions: Record<string, unknown> }[] = [];
+  const judge: NoulJudge = {
     async ask(state, questions) {
       asked.push({ state, questions });
       const p = answers.get((state as { body: string }).body);
-      return (p === undefined ? null : { asks: { noul: p } }) as never;
+      return p === undefined ? null : { asks: { noul: p } };
     },
   };
   return { judge, asked };
@@ -147,6 +146,13 @@ describe("makeTriage", () => {
     // An edited body is a new question.
     await triage(pr({ comments: [comment("C1", "Folded into #91.")] }));
     assert.equal(asked.length, 2);
+  });
+
+  it("ignores a malformed answer", async () => {
+    const cache = memCache();
+    const judge: NoulJudge = { ask: async () => ({ asks: { noul: 1.5 } }) };
+    assert.equal((await makeTriage(judge, cache, () => 0)(pr({ comments: [comment("C1", "Thanks!")] }))).size, 0);
+    assert.equal(cache.rows.size, 0);
   });
 
   it("caches nothing and returns no judgment when the judge answers null", async () => {
