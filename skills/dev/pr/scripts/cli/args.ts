@@ -30,7 +30,7 @@ export function positional(args: string[]): string | undefined {
 }
 export function boolean(args: string[], name: string): boolean { return parseArguments(args).flags.has(name); }
 export function list(args: string[], name: string): string[] { return parseArguments(args).flags.get(name) ?? []; }
-export function modeValue(value: string | undefined): Mode { return value === "fix" || value === "comment" || value === "report" || value === "force" ? value : "none"; }
+export function modeValue(value: string | undefined): Mode { if (value === undefined || value === "none") return "none"; if (value === "fix" || value === "comment" || value === "report" || value === "force") return value; return blocked("authorization mode", value, "a declared /pr mode"); }
 export function actionValue(value: string | undefined): Action { if (value && value in AUTHORIZATION_TABLE) return value as Action; return blocked("authorization action", value ?? "missing action", "a declared /pr action"); }
 function localHeadUnavailable(error: unknown): boolean {
   if (!(error instanceof Error)) return false;

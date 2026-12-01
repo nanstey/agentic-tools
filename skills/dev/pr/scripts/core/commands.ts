@@ -64,7 +64,7 @@ export async function nextCommand(args: string[], runner: CommandRunner, rereque
   return nextPhase(facts, { phase0Complete: true, owner: pr.owner, automerge: run?.action === "automerge", reviewReportComplete });
 }
 export async function authorizeCommand(args: string[], runner: CommandRunner): Promise<unknown> {
-  const action = actionValue(args[0]); const mode = modeValue(args[1] ?? (boolean(args, "--force") ? "force" : undefined)); const target = option(args, "--pr");
+  const action = actionValue(args[0]); const mode = modeValue(args[1] && !args[1]!.startsWith("--") ? args[1] : boolean(args, "--force") ? "force" : undefined); const target = option(args, "--pr");
   const owner = option(args, "--owner") ? ownerValue(option(args, "--owner")) : target ? (await snapshot(target, runner)).owner : "own";
   return { action, mode, owner, allowed: authorize(action, mode, owner), table: renderAuthorizationTable() };
 }
@@ -87,7 +87,9 @@ export async function runCommand(args: string[], runner: CommandRunner, clock: C
   const pr = await snapshot(target, runner);
   if (operation === "start") {
     const action = option(rest, "--action"); if (!action) return blocked("run arguments", "--action is required", "a lifecycle action");
-    return { run: startRun(pr, action, option(rest, "--mode") ?? null, boolean(rest, "--force"), clock) };
+    const mode = boolean(rest, "--force") ? "force" : modeValue(option(rest, "--mode"));
+    authorize(actionValue(action), mode, pr.owner);
+    return { run: startRun(pr, action, mode === "none" ? null : mode, boolean(rest, "--force"), clock) };
   }
   const id = requireRun(option(rest, "--run")); const current = getRun(pr, id);
   if (operation === "get") return { run: current };
