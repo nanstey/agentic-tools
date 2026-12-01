@@ -1,7 +1,8 @@
 /**
  * prflow state in one directory (default `${XDG_STATE_HOME:-~/.local/state}/prflow/`):
  *
- * - `prflow.db` (SQLite): items, dispatches, sessions, runs, ledger, meta (including the tick lock).
+ * - `prflow.db` (SQLite): items, dispatches, sessions, runs, ledger, meta (including the tick lock),
+ *   and judgments (cached System One feedback-triage answers).
  * - `paused`: present while the whole system is paused (contains the reason).
  * - `events.jsonl`: append-only event feed for the orchestration layer.
  *
@@ -68,6 +69,11 @@ CREATE TABLE IF NOT EXISTS ledger (
 );
 CREATE INDEX IF NOT EXISTS ledger_item ON ledger (item, outcome, at);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS judgments (
+  node_id TEXT NOT NULL, question TEXT NOT NULL, body_hash TEXT NOT NULL,
+  p REAL NOT NULL, at INTEGER NOT NULL,
+  PRIMARY KEY (node_id, question, body_hash)
+);
 `;
 
 /** Columns added after a table was first created; `Store.open` adds any that are missing. */
@@ -602,6 +608,18 @@ export class Store {
       args.push(version);
     }
     return Number((this.db.prepare(sql).get(...args) as Row).n);
+  }
+
+  // ---- judgments ----
+
+  /** Cached System One answer for a review or comment node, question version, and body hash; `null` when not asked yet. */
+  judgment(id: string, question: string, hash: string): number | null {
+    const r = this.db.prepare("SELECT p FROM judgments WHERE node_id = ? AND question = ? AND body_hash = ?").get(id, question, hash) as Row | undefined;
+    return r ? Number(r.p) : null;
+  }
+
+  putJudgment(id: string, question: string, hash: string, p: number, at: number): void {
+    this.db.prepare("INSERT OR REPLACE INTO judgments (node_id, question, body_hash, p, at) VALUES (?, ?, ?, ?, ?)").run(id, question, hash, p, at);
   }
 
   // ---- runs ----
