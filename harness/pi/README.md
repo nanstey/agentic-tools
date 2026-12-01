@@ -36,7 +36,7 @@ rather than symlinked because Pi may rewrite them locally.
 | `harness/pi/extensions/subagents-readiness.ts` | `$PI_AGENT_DIR/extensions/subagents-readiness.ts` | On startup, read-only checks that all managed-subagent policy patch markers and copied managed profiles are present. An incomplete bootstrap produces one recovery warning and coordinator-only guidance; loop children and leaf subagents stay silent. |
 | `harness/pi/bin/pi-improve` | `$PI_AGENT_DIR/bin/pi-improve` | Loop plumbing: `reflect` (detached headless `/reflect` session), `start` (worktree plus one `/improve` session, in an Orca terminal when Orca is reachable), `digest` (compact session-log view), `status`, `repo`. An interactive worker can start a human-requested follow-up only with `--user-requested "instruction"`. Also symlinked to `~/.local/bin/pi-improve`. Caps and the kill switch live here. |
 | `harness/pi/prompts/reflect.md` | `$PI_AGENT_DIR/prompts/reflect.md` | `/reflect [report.json \| session.jsonl] [guidance...]`: runs the [`reflect`](../../skills/agent/reflect/SKILL.md) skill unattended on an optional report or session log, limited to harness-caused problems. Without a source, it uses the most recent session while applying any guidance. Dedupes against open PRs and branches, then starts one `pi-improve start` run per real improvement (max 3) in place of the skill's approval step. Never edits files itself. |
-| `harness/pi/prompts/improve.md` | `$PI_AGENT_DIR/prompts/improve.md` | `/improve <brief.md>`: end-to-end worker for one improvement in its own worktree: scope, implement, test, cross-family review, verify, and open the PR for human review. |
+| `harness/pi/prompts/improve.md` | `$PI_AGENT_DIR/prompts/improve.md` | `/improve <brief.md>`: end-to-end worker for one improvement in its own worktree: scope, implement, test, cross-family review, verify, open the PR, and mark it ready once tests, review, and CI pass. It stays a draft only when a gate fails or a human decision is needed. |
 | `harness/pi/extensions/jev-router-openrouter-fallback.ts` | `$PI_AGENT_DIR/extensions/jev-router-openrouter-fallback.ts` | When no `TYPESAFE_API_KEY` is set but the active profile has OpenRouter auth, sets `PI_JEV_API_KEY` and `PI_JEV_BASE_URL` so pi-jev's tools bill to OpenRouter's System One endpoint. Pi's native classifier never sees the OpenRouter key. A real TypeSafe key or an external `PI_JEV_*` value always wins. |
 | `harness/pi/extensions/collapse-tools.ts` | `$PI_AGENT_DIR/extensions/collapse-tools.ts` | Collapses tool output after all `session_start` handlers run, overriding `pi-diff`'s default of expanding it. |
 | `harness/pi/extensions/pi-fallback.json` | `$PI_AGENT_DIR/extensions/pi-fallback.json` | Global model fallback chain for `pi-fallback-models`: `openai-codex/gpt-6-luna`, then `anthropic/claude-sonnet-5-5`, tried when the current model hits a quota, rate-limit, or provider error. |
@@ -96,7 +96,9 @@ skill, agent type, system-prompt rule, tool config, or installer gap), it calls
 3. `pi-improve start` creates a dedicated worktree of this repo (Orca-managed when Orca is
    reachable, else `git worktree`) and launches one Pi session there running `/improve`.
    That session scopes, implements, tests, gets a review from a different model family,
-   verifies, and opens a PR. A human reviews and merges; nothing merges itself.
+   verifies, opens a PR, and marks it ready for review once tests, review, and CI pass. It
+   stays a draft only when a gate fails or a human decision is needed. A human reviews and
+   merges; nothing merges itself.
 
 Guards: loop-started sessions cannot report back (no recursion). A worker normally cannot
 start work. After its final output, a human can explicitly request one direct follow-up from an

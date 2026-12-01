@@ -6,7 +6,7 @@
 // previous session log (`digest`), and for each worthwhile harness improvement
 // calls `start`, which creates a dedicated worktree of the agentic-tools repo
 // and launches one Pi session there running `/improve` (scope, implement,
-// review, test, verify, publish the PR for human review).
+// review, test, verify, publish the PR, and mark it ready once it passes).
 //
 // State lives outside the repo in $PI_AGENT_DIR/self-improve/. Run `pi-improve
 // help` for the reference. Zero dependencies; needs node, git, pi, and gh (the

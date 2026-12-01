@@ -1,5 +1,5 @@
 ---
-description: Implement one harness improvement end to end in this worktree (scope, implement, test, review, verify, publish PR)
+description: Implement one harness improvement end to end in this worktree (scope, implement, test, review, verify, publish PR, mark ready)
 argument-hint: "<brief.md>"
 ---
 You are the improvement worker for Pi's self-improvement loop, running in a dedicated git worktree of the agentic-tools repo. Work autonomously from start to finish and do not ask questions. Do the work yourself in this session; do not use `Agent`. Read the brief at `$1` first; it also lists your run parameters (worktree, branch, base, reviewer model).
@@ -44,9 +44,16 @@ Run it with a long bash timeout (at least 1800 seconds). The review prompt must 
 
 ## 6. Publish
 - Push: `git push -u origin HEAD`.
-- Open the PR for human review with `/pr create` against the default branch, following the `pr` skill's create workflow (`skills/dev/pr/SKILL.md`, `references/01-create.md`) and repo templates. Never `merge` or `automerge`.
+- Open the PR with `/pr create` against the default branch, following the `pr` skill's create workflow (`skills/dev/pr/SKILL.md`, `references/01-create.md`) and repo templates. It opens a draft. Never `merge` or `automerge`.
 - PR body: **Problem** (redacted), **Change**, **Testing** (commands and outcomes), **Review** (reviewer model, verdict, findings addressed or declined), **Risks**. Mention that it was produced by the self-improvement loop.
 - If push or PR creation fails, retry once, then stop and report the exact error and the command that would unblock it. Leave the commits in the worktree.
 
+## 7. Mark ready
+A draft tells the human the PR is not finished, so a PR that passed every gate must not stay a draft.
+- Wait for CI with `gh pr checks <url> --watch` (bash timeout at least 1800 seconds). If a check fails, fix it, re-commit, get a new `VERDICT: APPROVE` on the new head (phase 4), push, and wait again.
+- Mark it ready when all of these hold: the phase 3 checks passed on the final tree, the reviewer answered `VERDICT: APPROVE` on the PR's head commit, and every CI check passed. Run `gh pr ready <url>`, then confirm with `gh pr view <url> --json isDraft,headRefOid` that it is not a draft and the head is unchanged.
+- These gates replace the `pr` skill's review-packet gate for `/pr ready`, because this worker cannot dispatch `review-code` reviewers. Do not store a `pr` review packet for this review.
+- Leave the PR as a draft only when a gate fails and you cannot fix it, or when the change needs a human decision that the brief and repo evidence cannot settle (a product, policy, or security trade-off). Then add a **Draft reason** section to the PR body that names the failed gate or the decision.
+
 ## Final output
-End with one line `PR: <url>` (or `NO-PR: <reason>`), then a summary of the change, test and review results, and any residual risk. Then stop; a human reviews the PR.
+End with one line `PR: <url>` (or `NO-PR: <reason>`), then the PR state (ready, or draft with its draft reason), a summary of the change, test and review results, and any residual risk. Then stop; a human reviews and merges the PR.
