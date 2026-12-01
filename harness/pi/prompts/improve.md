@@ -51,8 +51,11 @@ Run it with a long bash timeout (at least 1800 seconds). The review prompt must 
 ## 7. Mark ready
 A draft tells the human the PR is not finished, so a PR that passed every gate must not stay a draft.
 - Wait for CI with `gh pr checks <url> --watch` (bash timeout at least 1800 seconds). If a check fails, fix it, re-commit, get a new `VERDICT: APPROVE` on the new head (phase 4), push, and wait again.
-- Mark it ready when all of these hold: the phase 3 checks passed on the final tree, the reviewer answered `VERDICT: APPROVE` on the PR's head commit, and every CI check passed. Run `gh pr ready <url>`, then confirm with `gh pr view <url> --json isDraft,headRefOid` that it is not a draft and the head is unchanged.
-- These gates replace the `pr` skill's review-packet gate for `/pr ready`, because this worker cannot dispatch `review-code` reviewers. Do not store a `pr` review packet for this review.
+- Mark it ready through the `/pr ready` gates in `skills/dev/pr/references/09-ready.md`, with `pr` meaning `node skills/dev/pr/scripts/pr.ts`:
+  1. Start a run: `pr run start --pr <url> --action ready`. Pass its `--run <id>` to later `pr` commands.
+  2. Run `pr snapshot <url>` and require all of these: the PR is open and a draft; `headRefOid` is the commit the reviewer approved; `baseRefOid` is the base commit that review compared against (`git rev-parse <base>` when you ran phase 4); every check passed; there are no unresolved threads or change requests; and the phase 3 checks passed on this head. If the base moved, re-run phase 4 on the current comparison first.
+  3. Run `gh pr ready <number>`, then `pr snapshot <url>` again. Require that it is not a draft and that `baseRefOid` and `headRefOid` are unchanged. End the run with `pr run end --pr <url> --run <id> --completion complete`, or `blocked` when a gate failed.
+- The phase 4 cross-family review stands in for the `pr` review packet that `/pr ready` needs, because this worker cannot dispatch `review-code` reviewers. Do not store a `pr` review packet for it, so a later `/pr automerge` still runs its own review.
 - Leave the PR as a draft only when a gate fails and you cannot fix it, or when the change needs a human decision that the brief and repo evidence cannot settle (a product, policy, or security trade-off). Then add a **Draft reason** section to the PR body that names the failed gate or the decision.
 
 ## Final output
