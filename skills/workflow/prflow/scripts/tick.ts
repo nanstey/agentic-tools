@@ -4,6 +4,7 @@
  * changed. Empty when nothing happened. Exit 1 on failure.
  */
 import type { BlockedFile } from "../../../../lib/blocked.ts";
+import type { Extractor } from "../../../../lib/extract.ts";
 import type { Config } from "./core/config.ts";
 import { renderEvent } from "./core/events.ts";
 import { backoffMs } from "./core/rails.ts";
@@ -14,6 +15,11 @@ import { plan, scan, type CmdResult, type Deps, type ScanResult } from "./scan.t
 import type { Dispatch, ItemRow, Store } from "./store.ts";
 
 export interface TickDeps extends Deps {
+  /**
+   * Typed extraction for CI briefs (Clairic, `lib/extract.ts`). Absent or
+   * returning `null`: briefs use the log excerpt alone.
+   */
+  extractor?: Extractor;
   /** Milliseconds since the epoch. */
   now(): number;
   /**

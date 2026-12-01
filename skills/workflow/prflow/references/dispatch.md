@@ -61,6 +61,15 @@ the project context pointer (config `prflow.dispatch.projectContext`), and, on a
 retry, the previous attempt's end reason and last message. Each ends with the
 no-self-edit note.
 
+Optional CI log extraction: when `CLOUDFLARE_ACCOUNT_ID` and
+`CLOUDFLARE_AUTH_TOKEN` (or `AGENTIC_TOOLS_CLAIRIC_URL`) are set and
+`AGENTIC_TOOLS_CLAIRIC` is not `0`, prflow asks Cloudflare Workers AI Clairic
+(`lib/extract.ts`) for each fetched job log's failing tests and `file:line`
+error locations. The brief lists them above the error lines only when every
+item is a span of the log with null probability below 0.5; the text is cut
+from the log by span, never taken from the model. Otherwise, or without
+credentials, the brief is unchanged and prflow makes no extra network call.
+
 ## Lifecycle
 
 ```
