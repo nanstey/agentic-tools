@@ -37,11 +37,12 @@ echo 'ok: failed multi-hunk dry run leaves file untouched'
 # Intercom idle-wake description patch applies to the pinned tool surface and is idempotent.
 intercom="$SB/pi-intercom"
 mkdir -p "$intercom"
-printf '%s\n' '    label: "Intercom",' '    description: `Send a message to another pi session running on this machine.' 'Use this to communicate findings, request help, or coordinate work with other sessions.' '' 'Target a session by name, full session ID, or the short id shown in parentheses' 'by "list" (a leading prefix of the ID is enough). Prefer the short id when two' > "$intercom/index.ts"
+printf '%s\n' 'const tool = {' '    label: "Intercom",' '    description: `Send a message to another pi session running on this machine.' 'Use this to communicate findings, request help, or coordinate work with other sessions.' '' 'Target a session by name, full session ID, or the short id shown in parentheses' 'by "list" (a leading prefix of the ID is enough). Prefer the short id when two' "\`," '};' > "$intercom/index.ts"
 REPO_ROOT="$REPO" install_intercom_wake_description_patch "$intercom" | grep -q '(patched)'
 REPO_ROOT="$REPO" install_intercom_wake_description_patch "$intercom" | grep -q '(ok)'
-grep -qF 'With `inboundTrigger: "always"` (the harness setting), inbound messages trigger a turn when the receiving session is idle.' "$intercom/index.ts"
-echo 'ok: intercom wake-description patch applies once, then reports ok'
+grep -qF 'With inboundTrigger set to "always" (the harness setting), inbound messages trigger a turn when the receiving session is idle.' "$intercom/index.ts"
+node --check "$intercom/index.ts"
+echo 'ok: intercom wake-description patch applies once, parses, then reports ok'
 
 # Strict candidate patch is exact, version-pinned, idempotent, and rejects drift.
 candidate_fixture="$(pristine_subagents_dir)"
