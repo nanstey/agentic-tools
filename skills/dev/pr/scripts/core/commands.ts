@@ -17,7 +17,9 @@ type Rerequest = Parameters<typeof lifecycleFacts>[3];
 export function assertAuthorized(run: ReturnType<typeof getRun>, owner: PrOwner, mutation: string): void {
   const mode = run.force ? "force" : modeValue(run.mode ?? undefined);
   const action = ["ready", "merge"].includes(run.action) && !["convert-ready", "merge"].includes(mutation) ? "lifecycle" : run.action;
-  if (!authorize(actionValue(action), mode, owner).includes(mutation)) blocked("authorization", `${mutation} is not allowed for ${action}/${mode}/${owner}`, "an authorized action, mode, and PR owner");
+  const allowed = authorize(actionValue(action), mode, owner, run.drafted_for_changes);
+  const permission = mutation === "convert-ready" && run.drafted_for_changes ? "convert-ready (restore)" : mutation;
+  if (!allowed.includes(permission) && !allowed.includes(mutation)) blocked("authorization", `${mutation} is not allowed for ${action}/${mode}/${owner}`, "an authorized action, mode, and PR owner");
 }
 export function snapshotTarget(args: string[], runner: CommandRunner) { return snapshot(positional(args), runner); }
 export async function snapshotCommand(args: string[], runner: CommandRunner): Promise<unknown> {
@@ -67,12 +69,12 @@ export async function authorizeCommand(args: string[], runner: CommandRunner): P
   return { action, mode, owner, allowed: authorize(action, mode, owner), table: renderAuthorizationTable() };
 }
 function mutationName(command: string, args: string[]): string | undefined {
-  const names: Record<string, string> = { push: "push", merge: "merge", body: "edit-body", attach: "attach", rerequest: "rerequest", draft: "convert-draft" };
+  const names: Record<string, string> = { push: "push", merge: "merge", body: "edit-body", attach: "attach", rerequest: "rerequest", draft: "convert-draft", "restore-ready": "convert-ready" };
   if (command === "checks" && args[0] === "rerun-cancelled") return "rerun-check";
   return names[command];
 }
 export async function mutationCommand(command: string, args: string[], runner: CommandRunner, clock: Clock, handler: MutationHandler): Promise<unknown> {
-  const idRequired = ["guard", "draft", "push", "rerequest", "body", "attach", "merge", "cleanup"].includes(command) || (command === "checks" && args[0] === "rerun-cancelled");
+  const idRequired = ["guard", "draft", "restore-ready", "push", "rerequest", "body", "attach", "merge", "cleanup"].includes(command) || (command === "checks" && args[0] === "rerun-cancelled");
   const runId = idRequired ? requireRun(option(args, "--run")) : undefined;
   const pr = await snapshotTarget(args, runner); const run = runId ? getRun(pr, runId) : undefined;
   const mutation = mutationName(command, args);

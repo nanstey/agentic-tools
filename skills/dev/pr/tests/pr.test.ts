@@ -87,6 +87,13 @@ test("snapshot API errors block instead of producing a successful result", async
   const { runner } = fixture("graphql");
   await assert.rejects(() => execute(["snapshot", "7"], runner), /blocked: gh API/);
 });
+test("restore-ready refuses a run that did not draft the PR", async () => {
+  const { runner, calls } = fixture();
+  const started = await execute(["run", "start", "--pr", "7", "--action", "comments"], runner) as { run: { id: string } };
+  await assert.rejects(() => execute(["restore-ready", "7", "--run", started.run.id], runner), /not allowed for comments\/none\/own/);
+  assert.ok(!calls.some((call) => call[0] === "gh" && call[1] === "pr" && call[2] === "ready"));
+});
+
 test("mutations reject a missing run before making API calls", async () => {
   const { runner, calls } = fixture();
   await assert.rejects(() => execute(["draft", "7"], runner), /requires --run/);

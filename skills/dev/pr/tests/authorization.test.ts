@@ -36,6 +36,13 @@ test("review publication and reactions are allowed on other and fork PRs", () =>
   }
 });
 
+test("convert-ready restoration is limited to a drafted own-PR run", () => {
+  assert.ok(authorize("comments", "none", "own", true).includes("convert-ready (restore)"));
+  assert.ok(!authorize("comments", "none", "own", false).includes("convert-ready (restore)"));
+  assert.ok(!authorize("comments", "none", "other", true).includes("convert-ready (restore)"));
+  assert.ok(!authorize("comments", "none", "fork", true).includes("convert-ready (restore)"));
+});
+
 test("stack never mutates another author's PR", () => {
   assert.deepEqual(authorize("stack", "none", "other"), []);
   assert.deepEqual(authorize("stack", "none", "fork"), []);
