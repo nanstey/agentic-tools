@@ -62,17 +62,22 @@ export function clairicFromEnv(env: Record<string, string | undefined> = process
   if (!url) return noExtractor;
   return {
     async extract(state, fields) {
+      // A ref'd timer (unlike AbortSignal.timeout) keeps the process alive until the request settles or aborts.
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(new Error("clairic timeout")), timeoutMs);
       try {
         const res = await fetchImpl(url, {
           method: "POST",
           headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
           body: JSON.stringify({ model: "clairic", state, fields }),
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: abort.signal,
         });
         if (!res.ok) return null;
         return parseClairic(await res.json(), state, Object.keys(fields));
       } catch {
         return null;
+      } finally {
+        clearTimeout(timer);
       }
     },
   };
