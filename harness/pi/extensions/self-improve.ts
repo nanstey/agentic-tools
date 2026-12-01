@@ -51,7 +51,7 @@ export default function (pi: ExtensionAPI) {
 	let pending: Entry[] = [];
 	let spawned = false; // one reflection per session unless the user forces it
 
-	async function flush(ctx: ExtensionContext, force = false): Promise<void> {
+	async function flush(ctx: ExtensionContext, force = false, guidance = ""): Promise<void> {
 		if (pending.length === 0) return;
 		const entries = pending;
 		pending = [];
@@ -70,7 +70,7 @@ export default function (pi: ExtensionAPI) {
 		mkdirSync(join(stateDir, "reports"), { recursive: true });
 		writeFileSync(
 			reportFile,
-			`${JSON.stringify({ id, sessionFile, sessionId: ctx.sessionManager.getSessionId(), cwd: ctx.cwd, entries, summary: entries.map((e) => `[${e.category}] ${e.summary}`).join("\n") }, null, 2)}\n`,
+			`${JSON.stringify({ id, sessionFile, sessionId: ctx.sessionManager.getSessionId(), cwd: ctx.cwd, entries, ...(guidance ? { guidance } : {}), summary: entries.map((e) => `[${e.category}] ${e.summary}`).join("\n") }, null, 2)}\n`,
 		);
 		const res = await runHelper(["reflect", reportFile, ...(force ? ["--force"] : [])]);
 		if (res.ok) {
@@ -120,6 +120,22 @@ export default function (pi: ExtensionAPI) {
 		if (!isDisabled()) await flush(ctx);
 	});
 
+	// Start a background reflection on this session. Queue a manual entry so flush
+	// writes a report, then run it with --force like `/self-improve now`.
+	async function reflectNow(ctx: ExtensionContext, guidance: string): Promise<void> {
+		if (isDisabled()) return ctx.ui.notify("self-improve is disabled (`/self-improve on`)", "warning");
+		pending.push({ category: "other", summary: "Manual request: reflect on this session for harness problems.", at: new Date().toISOString() });
+		return flush(ctx, true, guidance);
+	}
+
+	// Shadows the /reflect prompt template in interactive sessions, so the
+	// reflection prompt never enters this session. Loop children skip this
+	// extension and still expand the template in their headless session.
+	pi.registerCommand("reflect", {
+		description: "Reflect on this session in the background and start harness-improvement PRs: /reflect [guidance]",
+		handler: async (args, ctx) => reflectNow(ctx, args.trim()),
+	});
+
 	pi.registerCommand("self-improve", {
 		description: "Harness self-improvement loop: status | now [note] | on | off",
 		getArgumentCompletions: (prefix) => {
@@ -137,11 +153,7 @@ export default function (pi: ExtensionAPI) {
 				rmSync(disabledFile, { force: true });
 				return ctx.ui.notify("self-improve: enabled", "info");
 			}
-			if (sub === "now") {
-				if (isDisabled()) return ctx.ui.notify("self-improve is disabled (`/self-improve on`)", "warning");
-				pending.push({ category: "other", summary: rest.join(" ") || "Manual request: reflect on this session for harness problems.", at: new Date().toISOString() });
-				return flush(ctx, true);
-			}
+			if (sub === "now") return reflectNow(ctx, rest.join(" "));
 			const res = await runHelper(["status"]);
 			ctx.ui.notify(`${isDisabled() ? "(disabled) " : ""}${res.out}`, res.ok ? "info" : "warning");
 		},
