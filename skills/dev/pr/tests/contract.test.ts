@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { dispatchCli, execute, type CommandRunner, type Clock } from "../scripts/pr.ts";
-import { cleanup, merge, squashSubject } from "../scripts/phases/10-merge.ts";
+import { cleanup, merge, mergeMethod, squashSubject } from "../scripts/phases/10-merge.ts";
 import { startRun, changeRun, identityOf, statePath } from "../scripts/core/run.ts";
 import { readPrStore } from "../../../../lib/pr/store.ts";
 import { inventory, rerunCancelled, waitChecks } from "../scripts/phases/05-checks.ts";
@@ -177,6 +177,26 @@ test("force retries a branch-protection rejection with --admin only for an admin
   assert.ok(adminMerge);
   assert.equal(adminMerge?.[adminMerge.indexOf("--body") + 1], "");
   assert.ok(adminMerge?.includes("--match-head-commit"));
+});
+
+test("merge prefers squash and falls back only when the repository disables it", async () => {
+  const settings = (value: unknown, ok = true): CommandRunner => async () => ({ ok, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" });
+  assert.equal(await mergeMethod(pr(), settings({ squashMergeAllowed: true, mergeCommitAllowed: true, rebaseMergeAllowed: true })), "squash");
+  assert.equal(await mergeMethod(pr(), settings("", false)), "squash");
+  assert.equal(await mergeMethod(pr(), settings("not json")), "squash");
+  assert.equal(await mergeMethod(pr(), settings({ squashMergeAllowed: false, mergeCommitAllowed: true, rebaseMergeAllowed: true })), "merge");
+  assert.equal(await mergeMethod(pr(), settings({ squashMergeAllowed: false, mergeCommitAllowed: false, rebaseMergeAllowed: true })), "rebase");
+  await assert.rejects(() => mergeMethod(pr(), settings({ squashMergeAllowed: false, mergeCommitAllowed: false, rebaseMergeAllowed: false })), /blocked: merge method/);
+  for (const [allowed, flag, subject] of [[{ squashMergeAllowed: false, mergeCommitAllowed: true }, "--merge", true], [{ squashMergeAllowed: false, mergeCommitAllowed: false, rebaseMergeAllowed: true }, "--rebase", false]] as const) {
+    const base = fixture({ merged: true });
+    const runner: CommandRunner = async (command, args, env, cwd, timeout) => command === "gh" && args[0] === "repo" && args.includes("squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed") ? { ok: true, stdout: JSON.stringify(allowed), stderr: "" } : base.runner(command, args, env, cwd, timeout);
+    const runId = startRun(pr(), "merge", null, false, clock).id;
+    const result = await merge(pr(), runId, false, ["ci"], async (command, args, env, cwd, timeout) => { base.calls.push([command, ...args]); return runner(command, args, env, cwd, timeout); }, clock) as { method: string };
+    assert.equal(result.method, flag.slice(2));
+    const mergeArgs = base.calls.find((call) => call[1] === "pr" && call[2] === "merge") ?? [];
+    assert.ok(mergeArgs.includes(flag) && !mergeArgs.includes("--squash"));
+    assert.equal(mergeArgs.includes("--subject"), subject);
+  }
 });
 
 test("A11 squash subject is unique and queued merge remains unmerged so cleanup refuses", async () => {

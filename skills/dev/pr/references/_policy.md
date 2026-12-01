@@ -87,9 +87,13 @@ Resolve `<User>` from the stated name or `gh api user -q .login`. Do not use the
 
 Route every PR body edit through `pr body` or `pr attach`; preserve `## Evidence`, including evidence written by verification.
 
+## Merge method
+
+`pr merge` always squash-merges when the repository allows squash merging, or when its merge settings cannot be read. Only when the repository disables squash does it fall back to a merge commit, then rebase. If no method is allowed, it returns `blocked`. Never pass another method to bypass this order.
+
 ## Squash subject
 
-`pr merge` uses the PR title with ` (#<number>)` appended exactly once. Native-stack members merge only in GitHub's web UI. A queued merge is not merged and does not run cleanup.
+`pr merge` uses the PR title with ` (#<number>)` appended exactly once. A merge-commit fallback uses the same subject; rebase has none. Native-stack members merge only in GitHub's web UI. A queued merge is not merged and does not run cleanup.
 
 ## Policy surfaces
 
