@@ -1,6 +1,6 @@
 ---
 name: orca-orchestrator
-description: Runs an Orca orchestrator bot on a schedule — a precheck that starts an agent run only when repo-sync or prflow has something new, and a runbook that turns the feed into a status-grouped report, moves PR work forward through existing sessions, and stays silent when nothing needs the user. Use when setting up or running the scheduled orchestrator bot, reading its feed, or diagnosing its precheck.
+description: Runs an Orca orchestrator bot on a schedule — a precheck that starts an agent run only when repo-sync or prflow has something new or a prflow brief is waiting to go out, and a runbook that turns the feed into a status-grouped report, moves PR work forward through existing sessions, and stays silent when nothing needs the user. Use when setting up or running the scheduled orchestrator bot, reading its feed, or diagnosing its precheck.
 argument-hint: "[--state-dir <path>] [--config <path>] [--timeout-seconds <n>] [--keep <n>]"
 user-invocable: true
 disable-model-invocation: false
@@ -32,12 +32,22 @@ Board status ids come from `taskStatus.statuses` and `prflow.review.statuses`. S
 ## The precheck (`tick.ts`)
 
 1. Take `<state>/lock`. A live holder younger than 30 minutes makes it exit 75 (skip). A dead or older holder is taken over.
-2. Run three tools in parallel with the same `node`: `repo-sync run`, `prflow watch --name orca-orchestrator`, and `prflow status --format json` (sibling skills of this checkout; `--repo-sync` and `--prflow` override). `--config` is passed to each.
+2. Run three tools in parallel with the same `node`: `repo-sync run`, `prflow watch --name orca-orchestrator`, and `prflow status --format json --sessions` (sibling skills of this checkout; `--repo-sync` and `--prflow` override). `--config` is passed to each.
 3. Wait at most `--timeout-seconds` (default 150). A tool still running is left to finish, never killed: each guards its own state with its own lock, and killing `repo-sync` could stop a merge halfway. Its output keeps landing in `<state>/runs/<stamp>/`.
-4. Build the feed: each tool's non-empty stdout as a section; open prflow dispatches with no lease or an expired lease (only `prflow tick` can move them); and a `Failures` section for every non-zero exit, timeout, spawn error, or unreadable status. An identical failure is repeated at most once an hour, so a persistent outage does not start a run every tick; a new or changed failure is reported at once.
+4. Build the feed: each tool's non-empty stdout as a section; open prflow dispatches past their lease, or delivered with no lease (only `prflow tick` can move them); waiting briefs (see [Waiting briefs](#waiting-briefs)); and a `Failures` section for every non-zero exit, timeout, spawn error, or unreadable status. An identical failure is repeated at most once an hour, so a persistent outage does not start a run every tick; a new or changed failure is reported at once.
 5. Non-empty feed: write `<state>/feed/<stamp>.txt` and `<state>/latest.txt`, keep the newest `--keep` (default 200) feeds and run outputs, print the feed path, exit 0. Empty feed: write nothing, exit 1.
 
 `<state>` is `${XDG_STATE_HOME:-~/.local/state}/orca-orchestrator` (`--state-dir` overrides).
+
+### Waiting briefs
+
+A prflow dispatch in state `planned` with a live or no lease has a brief that is not delivered yet: its worktree's Pi session was busy, or the dispatch is a retry or was interrupted. Only `prflow tick` delivers it, so the precheck must start a run when a tick would succeed. `prflow status --sessions` reads the worktree's Pi sessions and adds a `delivery` to each such dispatch: `deliverable` true (the next tick messages, interrupts, or launches), false (a busy session, a pause, a dry run, or the review cap), or null (Orca or the config unreadable), with `why`. The precheck keeps `<state>/waiting.json`, keyed by dispatch id and attempt, and adds a brief to the `prflow briefs waiting` section only when:
+
+- it is **new** (a new dispatch or attempt), so the bot sees it once;
+- it became **deliverable**: its busy session went idle, or `busyWaitMinutes` ran out so prflow will interrupt it (Pi briefs only; a review brief waits for an idle worktree);
+- it is **still waiting** while deliverable or unknown an hour after it was last reported (the last run did not deliver it).
+
+A brief that keeps waiting on a busy session stays silent: prflow reports it deliverable once the session is idle or the busy wait ends, and an expired lease makes it due. This starts one run per change instead of one every tick for the same stuck brief. An unreadable status leaves `waiting.json` unchanged.
 
 | Exit | Meaning | Orca |
 | --- | --- | --- |

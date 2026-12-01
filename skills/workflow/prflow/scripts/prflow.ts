@@ -15,6 +15,7 @@ import { makeReviewFlow } from "./review.ts";
 import { listDrafts, renderDraftList, showDraft } from "./review-cmd.ts";
 import { plan, scan, type ScanResult } from "./scan.ts";
 import { decideWatch, fingerprint } from "./core/watch.ts";
+import { withDeliveries } from "./delivery.ts";
 import { importLegacy, pause, recover, renderStatus, resume, status, type LegacyFile } from "./commands.ts";
 import { defaultStateDir, Store, withStore as withStoreIn, withStoreAsync as withStoreAsyncIn } from "./store.ts";
 import { tick } from "./tick.ts";
@@ -79,6 +80,8 @@ const USAGE = `Usage: prflow <command> [options]
                  moves only when it sets "worktreeStatus": {"dryRun": false}.
                  Otherwise they are announced. Tick never posts to GitHub.
   status         Print items, open dispatches, pauses, and the last tick.
+                 With --sessions, also whether the next tick delivers each
+                 waiting (planned) brief.
   pause          Pause prflow (default, or --all) or one item (--item).
   resume         Resume prflow, one item (--item), or prflow and every
                  item (--all).
@@ -113,6 +116,8 @@ Options:
   --item <owner/repo#N>      pause, resume: one item
   --all                      pause: the whole system; resume: the system and every item
   --reason <text>            pause: reason recorded in the event
+  --sessions                 status: read Orca sessions and add, for each planned
+                             brief dispatch, whether the next tick delivers it
   --dry-run                  tick: announce actions, Pi dispatches, reviewer
                              sessions, and worktree column moves without running
                              them, even when the config enables them
@@ -186,6 +191,7 @@ async function main(argv: string[]): Promise<number> {
       all: { type: "boolean", default: false },
       reason: { type: "string" },
       "dry-run": { type: "boolean", default: false },
+      sessions: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -218,7 +224,19 @@ async function main(argv: string[]): Promise<number> {
   };
   if (cmd === "status") {
     const s = withStore((store) => status(store, Date.now()));
-    console.log(format === "json" ? JSON.stringify(s, null, 2) : renderStatus(s));
+    if (!values.sessions) {
+      console.log(format === "json" ? JSON.stringify(s, null, 2) : renderStatus(s));
+      return 0;
+    }
+    // Read Orca sessions only after the store is closed; a config error marks deliveries unknown.
+    const deps = realDeps();
+    const loaded = await loadConfig({ config: values.config ?? (process.env.AGENTIC_TOOLS_CONFIG || undefined), user: values.user, owners: values.owner, repos: values.repo }, deps.whoami).then(
+      (l) => l.config,
+      (e: unknown) => (e instanceof Error ? e : new Error(String(e))),
+    );
+    if (!(loaded instanceof Error)) deps.setChildTimeout(loaded.rails.childTimeoutSeconds * 1000);
+    const withD = await withDeliveries(s, deps, loaded, Date.parse(s.now));
+    console.log(format === "json" ? JSON.stringify(withD, null, 2) : renderStatus(withD));
     return 0;
   }
   if (cmd === "recover") {

@@ -2,6 +2,7 @@
 import { parseLegacy, type LegacySource } from "./core/legacy.ts";
 import { isOpen } from "./core/rails.ts";
 import { finishDispatch, pauseItem } from "./dispatch.ts";
+import type { Delivery } from "./delivery.ts";
 import type { Store } from "./store.ts";
 import { inFlightRow, META } from "./tick.ts";
 
@@ -31,7 +32,7 @@ export function status(store: Store, now: number) {
   };
 }
 
-export function renderStatus(s: ReturnType<typeof status>): string {
+export function renderStatus(s: Omit<ReturnType<typeof status>, "openDispatches"> & { openDispatches: (ReturnType<typeof status>["openDispatches"][number] & { delivery?: Delivery })[] }): string {
   const t = s.lastTick;
   const lines = [
     `state: ${s.stateDir}`,
@@ -40,7 +41,10 @@ export function renderStatus(s: ReturnType<typeof status>): string {
   ];
   if (s.backoff.nextTickAt) lines.push(`backoff: ${s.backoff.failures} failed ticks; next tick after ${s.backoff.nextTickAt}`);
   lines.push(`items: ${s.items.length}, open dispatches: ${s.openDispatches.length}, paused items: ${s.pausedItems.length}`);
-  for (const d of s.openDispatches) lines.push(inFlightRow(d, Date.parse(s.now)));
+  for (const d of s.openDispatches) {
+    const next = d.delivery ? ` | next tick: ${d.delivery.deliverable === null ? "unknown" : d.delivery.deliverable ? "delivers" : "waits"} (${d.delivery.why})` : "";
+    lines.push(`${inFlightRow(d, Date.parse(s.now))}${next}`);
+  }
   for (const p of s.pausedItems) lines.push(`- ${p.item} paused: ${p.reason ?? ""}`);
   return lines.join("\n");
 }

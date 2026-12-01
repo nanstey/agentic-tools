@@ -3,8 +3,8 @@
  * orca-orchestrator tick: the `--precheck` command of the orchestrator bot's
  * Orca automation.
  *
- * Runs `repo-sync run`, `prflow watch`, and `prflow status --format json` in
- * parallel with the same node, writes their combined feed to
+ * Runs `repo-sync run`, `prflow watch`, and
+ * `prflow status --format json --sessions` in parallel with the same node, writes their combined feed to
  * `<state>/feed/<stamp>.txt` and `<state>/latest.txt`, and prints the feed
  * path. Exit 0 only when the feed is non-empty, so Orca starts an agent run
  * only when there is something to read. A tool failure is a feed entry.
@@ -19,12 +19,15 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { defaultStateDir, pidAlive } from "../../../../lib/runtime.ts";
-import { composeFeed, dueDispatches, failureOf, filterRepeats, pruneList, stamp, type Failure, type FailureMemory, type ToolRun } from "./core.ts";
+import { composeFeed, failureOf, filterRepeats, pickWaiting, pruneList, readDispatches, stamp, type Dispatches, type Failure, type FailureMemory, type ToolRun, type WaitMemory } from "./core.ts";
 
 export const USAGE = `Usage: tick.ts [options]
 
-Precheck for the orchestrator bot. Runs repo-sync and prflow watch, writes the
-feed, prints its path, and exits 0 only when the feed is non-empty.
+Precheck for the orchestrator bot. Runs repo-sync, prflow watch, and prflow
+status, writes the feed, prints its path, and exits 0 only when the feed is
+non-empty. A prflow brief waiting for delivery is in the feed when it is new,
+when prflow says the next tick delivers it, or hourly while it stays
+deliverable or unknown.
 
 Options:
   --state-dir <path>        State directory (default \${XDG_STATE_HOME:-~/.local/state}/orca-orchestrator).
@@ -171,10 +174,10 @@ function writeAtomic(path: string, text: string): void {
   renameSync(tmp, path);
 }
 
-function readMemory(path: string): FailureMemory {
+function readMemory(path: string): FailureMemory | WaitMemory {
   try {
     const v = JSON.parse(readFileSync(path, "utf8")) as unknown;
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as FailureMemory) : {};
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as FailureMemory | WaitMemory) : {};
   } catch {
     return {};
   }
@@ -219,25 +222,33 @@ export async function tick(o: Options, out: (s: string) => void, err: (s: string
     const [sync, watch, status] = await Promise.all([
       runTool({ name: "repo-sync", file: o.repoSync, args: ["run", ...cfg] }, o, runDir),
       runTool({ name: "prflow watch", file: o.prflow, args: ["watch", "--name", o.watchName, ...cfg] }, o, runDir),
-      runTool({ name: "prflow status", file: o.prflow, args: ["status", "--format", "json", ...cfg] }, o, runDir),
+      runTool({ name: "prflow status", file: o.prflow, args: ["status", "--format", "json", "--sessions", ...cfg] }, o, runDir),
     ]);
     const failures: Failure[] = [];
     for (const r of [sync, watch, status]) {
       const f = failureOf(r);
       if (f) failures.push(f);
     }
-    let due: ReturnType<typeof dueDispatches> = [];
+    let dispatches: Dispatches | null = null;
     if (status.exitCode === 0 && !status.timedOut) {
       try {
-        due = dueDispatches(status.stdout, at.getTime());
+        dispatches = readDispatches(status.stdout, at.getTime());
       } catch (e) {
         failures.push({ signature: "prflow status|parse", text: `- prflow status: unreadable reply (${(e as Error).message}). Output: ${status.outPath}` });
       }
     }
+    // Without a readable status, keep the waiting memory as it was.
+    const waitPath = join(o.stateDir, "waiting.json");
+    let waiting: ReturnType<typeof pickWaiting>["report"] = [];
+    if (dispatches) {
+      const picked = pickWaiting(dispatches.waiting, readMemory(waitPath) as WaitMemory, at.getTime());
+      writeAtomic(waitPath, `${JSON.stringify(picked.memory, null, 2)}\n`);
+      waiting = picked.report;
+    }
     const memPath = join(o.stateDir, "failures.json");
-    const { report, memory } = filterRepeats(failures, readMemory(memPath), at.getTime());
+    const { report, memory } = filterRepeats(failures, readMemory(memPath) as FailureMemory, at.getTime());
     writeAtomic(memPath, `${JSON.stringify(memory, null, 2)}\n`);
-    const feed = composeFeed({ at, runs: [sync, watch], due, failures: report });
+    const feed = composeFeed({ at, runs: [sync, watch], due: dispatches?.due ?? [], waiting, failures: report });
     if (!feed) return EXIT.empty;
     const path = join(feedDir, `${stamp(at)}.txt`);
     writeAtomic(path, feed);

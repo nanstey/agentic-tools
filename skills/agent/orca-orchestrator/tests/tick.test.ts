@@ -68,7 +68,7 @@ test("nothing to read exits 1 and writes no feed", async () => {
   assert.equal(existsSync(join(w.opts.stateDir, "lock")), false);
   const calls = w.calls().sort();
   assert.deepEqual(calls, [
-    ["STATUS", "status", "--format", "json"],
+    ["STATUS", "status", "--format", "json", "--sessions"],
     ["SYNC", "run"],
     ["WATCH", "watch", "--name", "orca-orchestrator"],
   ]);
@@ -113,6 +113,29 @@ test("dispatches past their lease ask the bot to tick", async () => {
   const w = world({ FAKE_STATUS_OUT: status });
   assert.equal(await w.go(), EXIT.feed);
   assert.match(readFileSync(w.out().trim(), "utf8"), /## prflow dispatches due \(1\)\n\n- a\/b#1 ci #7 \| sent \| session term_x/);
+});
+
+test("a waiting brief starts a run when new and when its session goes idle, not every tick", async () => {
+  const planned = (deliverable: boolean) =>
+    JSON.stringify({ openDispatches: [{ id: 52, item: "a/b#52", kind: "ci", state: "planned", attempts: 1, sessionHandle: null, leaseUntil: Date.parse("2026-11-21T00:00:00.000Z"), delivery: { deliverable, why: deliverable ? "next tick messages Pi session term_a" : "Pi session term_a is working" } }] });
+  const w = world({ FAKE_STATUS_OUT: planned(false) });
+  assert.equal(await w.go(), EXIT.feed);
+  assert.match(readFileSync(w.out().trim(), "utf8"), /## prflow briefs waiting \(1\)\n\n- a\/b#52 ci #52 \| brief waiting \(new\)/);
+  assert.equal(await w.go(), EXIT.empty, "still busy: no run");
+  w.opts.env.FAKE_STATUS_OUT = planned(true);
+  assert.equal(await w.go(), EXIT.feed);
+  assert.match(readFileSync(w.out().trim(), "utf8"), /brief waiting \(deliverable\) \| attempt 1 \| next tick messages Pi session term_a/);
+  assert.equal(await w.go(), EXIT.empty, "reported; wait for the window");
+});
+
+test("an unreadable status keeps the waiting memory", async () => {
+  const planned = JSON.stringify({ openDispatches: [{ id: 9, item: "a/b#9", kind: "ci", state: "planned", attempts: 1, leaseUntil: null, delivery: { deliverable: false, why: "busy" } }] });
+  const w = world({ FAKE_STATUS_OUT: planned });
+  assert.equal(await w.go(), EXIT.feed);
+  w.opts.env.FAKE_STATUS_EXIT = "1";
+  assert.equal(await w.go(), EXIT.feed, "the failure is reported");
+  delete w.opts.env.FAKE_STATUS_EXIT;
+  assert.equal(await w.go(), EXIT.empty, "the brief is not new again");
 });
 
 test("unreadable prflow status is a failure entry", async () => {

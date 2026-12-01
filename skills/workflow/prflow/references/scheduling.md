@@ -170,8 +170,9 @@ running session with `orchestration send`. So:
   to skip. Wrap it so empty stdout exits 1 and a failure becomes output.
 
 The `orca-orchestrator` skill's `scripts/tick.ts` is that wrapper: it runs
-`repo-sync run`, `prflow watch --name orca-orchestrator`, and `prflow status`
-(to catch dispatches past their lease, which only a tick moves), writes the
+`repo-sync run`, `prflow watch --name orca-orchestrator`, and
+`prflow status --sessions` (to catch dispatches past their lease and waiting
+briefs the next tick would deliver, which only a tick moves), writes the
 combined feed to a file, and exits 0 only when the feed is non-empty. Its
 `SKILL.md` is the runbook for the agent run, including the `automations create`
 command. Give it `--precheck-timeout 240`.
