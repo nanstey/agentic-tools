@@ -74,12 +74,15 @@ export function jevFromEnv(env: NodeJS.ProcessEnv = process.env, opts: JevOption
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   return {
     async ask(state, questions) {
+      // A ref'd timer (unlike `AbortSignal.timeout`) keeps the process alive until the timeout fires.
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(new Error("System One timeout")), timeoutMs);
       try {
         const res = await doFetch(`${base}/v1/systemone`, {
           method: "POST",
           headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
           body: JSON.stringify({ model, state, questions }),
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: ctl.signal,
         });
         if (!res.ok) return null;
         const body = (await res.json()) as { answers?: Record<string, unknown> } | null;
@@ -94,6 +97,8 @@ export function jevFromEnv(env: NodeJS.ProcessEnv = process.env, opts: JevOption
         return out;
       } catch {
         return null;
+      } finally {
+        clearTimeout(timer);
       }
     },
   };
