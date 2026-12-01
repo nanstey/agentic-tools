@@ -5,7 +5,7 @@
  * The shared open-PR mapping is in lib/pr-state.ts. A draft PR, or no PR,
  * leaves the card where it is (`null`).
  */
-import { checkState, prColumn } from "../../../../../lib/pr-state.ts";
+import { checkState, countApprovals, prColumn } from "../../../../../lib/pr-state.ts";
 import { unansweredFeedback } from "./classify.ts";
 import type { PrSnapshot } from "../../../../../lib/pr/types.ts";
 
@@ -29,7 +29,10 @@ export function openPrColumn(pr: PrSnapshot): ColumnDecision | null {
   const checks = pr.checks.map((check) => check.typename === "CheckRun"
     ? checkState({ __typename: "CheckRun", status: check.status, conclusion: check.conclusion })
     : checkState({ __typename: "StatusContext", state: check.state }));
-  return prColumn({ number: pr.number, reviewDecision: pr.reviewDecision, mergeStateStatus: pr.mergeStateStatus, checks, feedback });
+  return prColumn({ number: pr.number, reviewDecision: pr.reviewDecision, mergeStateStatus: pr.mergeStateStatus, checks, feedback,
+    pendingReviewRequests: pr.reviewRequests.length,
+    approvals: countApprovals(pr.reviews.filter((r) => r.at !== null).map((r) => ({ login: r.author?.login ?? "", state: r.state }))),
+  });
 }
 
 export function closedPrColumn(pr: ClosedPr): ColumnDecision | null {

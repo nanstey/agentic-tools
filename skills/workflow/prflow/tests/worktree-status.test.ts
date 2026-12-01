@@ -101,6 +101,11 @@ describe("worktree column rules", () => {
     assert.deepEqual(openPrColumn(snap({ checks: [run("a", "IN_PROGRESS", null)] })), { state: "in-review", reason: "PR #1 is waiting for checks" });
     assert.deepEqual(openPrColumn(snap({ decision: "REVIEW_REQUIRED", merge: "BLOCKED" })), { state: "in-review", reason: "PR #1 is waiting for review or merge (blocked)" });
     assert.equal(openPrColumn(snap({ merge: "BEHIND" }))?.state, "in-review");
+    // A blank decision is ready only with no requested reviewer and an approving review.
+    assert.deepEqual(openPrColumn(snap({ decision: "", requests: ["bryce"] })), { state: "in-review", reason: "PR #1 is waiting for review" });
+    assert.equal(openPrColumn(snap({ decision: null }))?.state, "in-review");
+    const approval = { submittedAt: "2026-01-01T00:00:00Z", state: "APPROVED", body: "", commit: { oid: "x" }, author: { login: "bryce", __typename: "User" } };
+    assert.equal(openPrColumn(snap({ decision: "", reviews: [approval] }))?.state, "done");
     assert.equal(openPrColumn(snap({ checks: [run("a", "COMPLETED", "CANCELLED")] }))?.state, "in-review");
     // An approval that asks for nothing is not feedback to answer.
     assert.equal(openPrColumn(snap({ reviews: [review(alice, "APPROVED", AFTER, "LGTM")] }))?.state, "done");

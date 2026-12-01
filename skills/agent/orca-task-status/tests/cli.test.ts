@@ -100,7 +100,10 @@ test("end maps the outcome and PR to a status", async () => {
   const cases: [string[], World, string][] = [
     [["end"], { pr: null }, "status-attn"],
     [["end"], { pr: { statusCheckRollup: [{ __typename: "CheckRun", status: "QUEUED", conclusion: "" }] } }, "in-review"],
-    [["end"], { pr: {} }, "completed"],
+    [["end"], { pr: {} }, "in-review"],
+    [["end"], { pr: { reviewRequests: [{ login: "r" }] } }, "in-review"],
+    [["end"], { pr: { latestReviews: [{ author: { login: "r" }, state: "APPROVED" }] } }, "completed"],
+    [["end"], { pr: { reviewDecision: "APPROVED" } }, "completed"],
     [["end", "--outcome", "blocked", ...BLOCK], {}, "status-blocked"],
     [["end", "--outcome", "needs-input"], {}, "status-attn"],
     [["end", "--outcome", "paused"], {}, "status-paused"],

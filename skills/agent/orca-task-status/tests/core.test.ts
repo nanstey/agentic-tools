@@ -7,7 +7,7 @@ import { DEFAULT_STATUSES, parseConfig } from "../scripts/config.ts";
 
 const HEAD = "a".repeat(40);
 const pr = (over: Partial<Pr> = {}): Pr => ({
-  number: 7, state: "OPEN", isDraft: false, mergedAt: null, reviewDecision: "", mergeStateStatus: "CLEAN", headRefOid: HEAD, isCrossRepository: false, headRefName: "feat/x", checks: ["pass"], ...over,
+  number: 7, state: "OPEN", isDraft: false, mergedAt: null, reviewDecision: "", mergeStateStatus: "CLEAN", headRefOid: HEAD, isCrossRepository: false, headRefName: "feat/x", checks: ["pass"], pendingReviewRequests: 0, approvals: 0, ...over,
 });
 const clean = { dirty: false, head: HEAD };
 const wt = (over: Partial<Worktree> = {}): Worktree => ({
@@ -26,13 +26,13 @@ test("check rollup entries map to pass, fail, cancelled, and pending", () => {
 
 test("parsePr reads gh pr view JSON", () => {
   const p = parsePr(JSON.stringify({ number: 3, state: "MERGED", isDraft: false, mergedAt: "2026-01-01T00:00:00Z", reviewDecision: null, mergeStateStatus: "UNKNOWN", headRefOid: HEAD, isCrossRepository: false, headRefName: "", statusCheckRollup: [{ __typename: "StatusContext", state: "SUCCESS" }] }));
-  assert.deepEqual(p, { number: 3, state: "MERGED", isDraft: false, mergedAt: "2026-01-01T00:00:00Z", reviewDecision: "", mergeStateStatus: "UNKNOWN", headRefOid: HEAD, isCrossRepository: false, headRefName: "", checks: ["pass"] });
+  assert.deepEqual(p, { number: 3, state: "MERGED", isDraft: false, mergedAt: "2026-01-01T00:00:00Z", reviewDecision: "", mergeStateStatus: "UNKNOWN", headRefOid: HEAD, isCrossRepository: false, headRefName: "", checks: ["pass"], pendingReviewRequests: 0, approvals: 0 });
   assert.throws(() => parsePr('{"number":1,"state":"WEIRD"}'), /unexpected PR state/);
 });
 
 test("PR state maps to the board", () => {
   assert.equal(prDecision(null, clean).state, "needs-attention");
-  assert.equal(prDecision(pr(), clean).state, "done");
+  assert.equal(prDecision(pr({ reviewDecision: "APPROVED" }), clean).state, "done");
   assert.equal(prDecision(pr({ reviewDecision: "APPROVED", mergeStateStatus: "HAS_HOOKS" }), clean).state, "done");
   assert.equal(prDecision(pr({ state: "MERGED", mergedAt: "x" }), clean).state, "done");
   assert.equal(prDecision(pr({ checks: ["pass", "pending"] }), clean).state, "in-review");
@@ -99,4 +99,19 @@ test("config accepts the shipped config.example.json, including the orchestrator
   const text = readFileSync(join(import.meta.dirname, "../../../../config.example.json"), "utf8");
   assert.ok("orchestrator" in JSON.parse(text));
   assert.equal(parseConfig(text, "config.example.json").statuses["needs-attention"], "status-7");
+});
+
+test("blank review decision is ready only with no pending request and an approval", () => {
+  const clean = { dirty: false, head: HEAD };
+  assert.equal(prDecision(pr({ reviewDecision: "", pendingReviewRequests: 1 }), clean).state, "in-review");
+  assert.equal(prDecision(pr({ reviewDecision: "", pendingReviewRequests: 0, approvals: 0 }), clean).state, "in-review");
+  assert.equal(prDecision(pr({ reviewDecision: "", pendingReviewRequests: 0, approvals: 1 }), clean).state, "done");
+  assert.equal(prDecision(pr({ reviewDecision: "APPROVED", pendingReviewRequests: 1 }), clean).state, "done");
+});
+
+test("parsePr reads review requests and latest approvals", () => {
+  const p = parsePr(JSON.stringify({ number: 3, state: "OPEN", reviewRequests: [{ login: "a" }, { name: "team" }],
+    latestReviews: [{ author: { login: "b" }, state: "APPROVED" }, { author: { login: "c" }, state: "COMMENTED" }] }));
+  assert.equal(p.pendingReviewRequests, 2);
+  assert.equal(p.approvals, 1);
 });

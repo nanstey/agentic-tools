@@ -14,6 +14,7 @@
  */
 import { evaluate, parseConditions, type BlockedRecord, type Condition, type Facts, type OwnPrFacts } from "../../../../lib/blocked.ts";
 import { checkState, prDecision, type CheckState, type Pr } from "../../../../lib/task-status.ts";
+import { countApprovals } from "../../../../lib/pr-state.ts";
 import { parsePr, parsePrRefs, prArgs } from "./adapters/gh.ts";
 import { isReviewWorktree, parseWorktrees, type OrcaWorktree } from "./adapters/orca.ts";
 import { dryRunBlocked, dryRunSlot, once } from "./actions.ts";
@@ -39,6 +40,8 @@ export function toPr(s: PrSnapshot): Pr {
   return {
     number: s.number, state, isDraft: s.isDraft, mergedAt: null, reviewDecision: s.reviewDecision ?? "",
     mergeStateStatus: s.mergeStateStatus, headRefOid: s.headSha, checks: s.checks.map(toCheckState),
+    pendingReviewRequests: s.reviewRequests.length,
+    approvals: countApprovals(s.reviews.filter((r) => r.at !== null).map((r) => ({ login: r.author?.login ?? "", state: r.state }))),
   };
 }
 
