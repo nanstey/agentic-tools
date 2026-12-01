@@ -27,7 +27,11 @@ export const AUTHORIZATION_TABLE: Record<Action, ModePermissions> = {
   merge: modes(perms(["merge"]), none, none, none, perms(["merge"])),
   automerge: modes(perms([...lifecycleOwn, "merge"]), none, none, none, perms([...lifecycleOwn, "merge"])),
 };
-export function authorize(action: Action, mode: Mode, owner: PrOwner): string[] { return [...(AUTHORIZATION_TABLE[action]?.[mode]?.[owner] ?? [])]; }
+export function authorize(action: Action, mode: Mode, owner: PrOwner, draftedForChanges = false): string[] {
+  const allowed = [...(AUTHORIZATION_TABLE[action]?.[mode]?.[owner] ?? [])];
+  if (draftedForChanges && owner === "own" && !["lifecycle", "automerge", "ready", "merge"].includes(action)) allowed.push("convert-ready (restore)");
+  return allowed;
+}
 export function renderAuthorizationTable(): string {
   const rows = ["| Action | Mode | Own | Other | Fork |", "| --- | --- | --- | --- | --- |"];
   for (const [action, byMode] of Object.entries(AUTHORIZATION_TABLE)) for (const [mode, owners] of Object.entries(byMode)) rows.push(`| ${action} | ${mode} | ${owners.own.join(", ") || "—"} | ${owners.other.join(", ") || "—"} | ${owners.fork.join(", ") || "—"} |`);

@@ -29,6 +29,10 @@ export type { CommandRunner, Clock };
 const MUTATIONS: Record<string, MutationHandler> = {
   guard: async ({ pr, runner }) => guard(pr, runner),
   draft: async ({ pr, runId, runner }) => draft(pr, runId!, runner),
+  "restore-ready": async ({ args, pr, runId, runner }) => {
+    const { restoreReady } = await import("./phases/09-ready.ts");
+    return restoreReady(pr, runId!, args, runner);
+  },
   push: async ({ args, pr, runId, runner }) => push(pr, runId!, args.filter((value) => value !== positional(args) && value !== "--run" && value !== runId), runner),
   rerequest: async ({ args, pr, runner }) => rerequest(pr, runner, parseArguments(args).flags.has("--dry-run")),
   body: bodyCommand,
