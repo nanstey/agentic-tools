@@ -43,7 +43,11 @@ test("returns null on non-2xx, network error, timeout, and malformed answers", a
   const env = { TYPESAFE_API_KEY: "k" };
   assert.equal(await jevFromEnv(env, stub(() => json({ error: "nope" }, 500))).ask({}, questions), null);
   assert.equal(await jevFromEnv(env, stub(() => { throw new Error("offline"); })).ask({}, questions), null);
-  const hang: typeof fetch = (_url, init) => new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+  // AbortSignal.timeout is unref'd; a real fetch keeps the event loop alive, so the stub must too.
+  const hang: typeof fetch = (_url, init) => new Promise((_resolve, reject) => {
+    const alive = setTimeout(() => reject(new Error("timeout did not abort")), 5000);
+    init?.signal?.addEventListener("abort", () => { clearTimeout(alive); reject(init.signal!.reason); });
+  });
   assert.equal(await jevFromEnv(env, { fetch: hang, timeoutMs: 10 }).ask({}, questions), null);
   assert.equal(await jevFromEnv(env, stub(() => new Response("not json"))).ask({}, questions), null);
   assert.equal(await jevFromEnv(env, stub(() => json({ answers: { ui: goodBody.answers.ui } }))).ask({}, questions), null);
