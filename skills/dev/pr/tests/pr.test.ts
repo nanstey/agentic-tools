@@ -7,6 +7,8 @@ import { execute, nextPhase, type CommandRunner, type Clock } from "../scripts/p
 import { isPlaceholderDescription } from "../scripts/core/facts.ts";
 import { prStatePath, readPrStore } from "../../../../lib/pr/store.ts";
 import { refresh, type Snapshot } from "../scripts/core/resolve.ts";
+import { numstatLines, UI_EVIDENCE_QUESTION, UI_EVIDENCE_QUESTION_VERSION, type SystemOneRecord } from "../scripts/core/ui-evidence.ts";
+import type { Judge } from "../../../../lib/system-one.ts";
 
 const stateHome = mkdtempSync(join(tmpdir(), "pr-test-state-"));
 const oldStateHome = process.env.XDG_STATE_HOME;
@@ -344,4 +346,40 @@ test("authorize resolves its script imports through a symlinked skill path", asy
     const { stdout } = await import("node:child_process").then(({ execFileSync }) => ({ stdout: execFileSync(process.execPath, [join(link, "pr.ts"), "authorize", "review", "--owner", "other"], { encoding: "utf8" }) }));
     assert.match(stdout, /"post-review"/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+function fakeJudge(p: number | null): { judge: Judge; states: unknown[] } {
+  const states: unknown[] = [];
+  return { states, judge: { ask: async (state, questions) => { states.push({ state, questions }); return p === null ? null : { ui_change: { type: "noul", noul: p } }; } } };
+}
+function withDiff(runner: CommandRunner, numstat: string): CommandRunner {
+  return async (command, args, env, cwd) => command === "git" && args[0] === "diff" && args.includes("--numstat") ? { ok: true, stdout: numstat, stderr: "" } : runner(command, args, env, cwd);
+}
+const settled = ["--judged", "description-staleness=pass", "--judged", "required-check-policy=pass"];
+const backendDiff = "12\t3\tskills/dev/pr/scripts/core/facts.ts\0-\t-\tdocs/logo.png\0";
+test("next asks Jev for ui-evidence and a confident no skips screenshots", async () => {
+  const { runner } = fixture(); const { judge, states } = fakeJudge(0.02);
+  const result = await execute(["next", "7", "--run", "fixture-run", ...settled], withDiff(runner, backendDiff), clock, judge) as { phase?: number; system_one?: SystemOneRecord[] };
+  assert.equal(result.phase, 5);
+  assert.deepEqual(result.system_one, [{ judgment: "ui-evidence", question: UI_EVIDENCE_QUESTION_VERSION, p: 0.02, result: "pass", note: "jev: no UI change p=0.02" }]);
+  assert.deepEqual(states, [{ state: { pr: { title: "Feature (#7)", changed_files: ["skills/dev/pr/scripts/core/facts.ts +12 -3", "docs/logo.png binary"] } }, questions: { ui_change: UI_EVIDENCE_QUESTION } }]);
+});
+test("next leaves ui-evidence to the agent when Jev is unsure or unavailable", async () => {
+  const { runner } = fixture();
+  const unsure = await execute(["next", "7", "--run", "fixture-run", ...settled], withDiff(runner, backendDiff), clock, fakeJudge(0.6).judge) as Record<string, unknown>;
+  assert.equal(unsure.needs_judgment, "ui-evidence");
+  assert.equal((unsure.system_one as SystemOneRecord[])[0]!.result, "agent");
+  assert.deepEqual(await execute(["next", "7", "--run", "fixture-run", ...settled], withDiff(runner, backendDiff), clock, fakeJudge(null).judge), { needs_judgment: "ui-evidence" });
+  const noDiff = fakeJudge(0.02);
+  assert.deepEqual(await execute(["next", "7", "--run", "fixture-run", ...settled], withDiff(runner, ""), clock, noDiff.judge), { needs_judgment: "ui-evidence" });
+  assert.equal(noDiff.states.length, 0);
+});
+test("an explicit --judged ui-evidence wins over Jev", async () => {
+  const { runner } = fixture(); const { judge, states } = fakeJudge(0.02);
+  const result = await execute(["next", "7", "--run", "fixture-run", ...settled, "--judged", "ui-evidence=fail"], withDiff(runner, backendDiff), clock, judge) as Record<string, unknown>;
+  assert.equal(result.phase, 3);
+  assert.equal(result.system_one, undefined);
+  assert.equal(states.length, 0);
+});
+test("numstat parsing keeps paths with tabs and marks binaries", () => {
+  assert.deepEqual(numstatLines("1\t2\ta\tb.ts\0-\t-\timg.png\0"), ["a\tb.ts +1 -2", "img.png binary"]);
 });
