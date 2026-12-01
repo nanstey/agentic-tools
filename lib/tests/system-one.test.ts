@@ -59,7 +59,14 @@ test("non-2xx, network errors, bad JSON, and timeouts answer null", async () => 
   assert.equal(await jevFromEnv(env, { fetch: stub(() => json({ error: "no" }, 401)).fetch }).ask({}, Q), null);
   assert.equal(await jevFromEnv(env, { fetch: stub(() => { throw new Error("ECONNREFUSED"); }).fetch }).ask({}, Q), null);
   assert.equal(await jevFromEnv(env, { fetch: stub(() => new Response("not json")).fetch }).ask({}, Q), null);
-  const hang = stub((c) => new Promise<Response>((_, reject) => c.init.signal?.addEventListener("abort", () => reject(new Error("aborted")))));
+  // A request that never answers. The ref'd timer stands in for the open socket that keeps a real fetch alive.
+  const hang = stub((c) => new Promise<Response>((_, reject) => {
+    const alive = setTimeout(() => reject(new Error("test stub was never aborted")), 5_000);
+    c.init.signal?.addEventListener("abort", () => {
+      clearTimeout(alive);
+      reject(new Error("aborted"));
+    });
+  }));
   assert.equal(await jevFromEnv(env, { fetch: hang.fetch, timeoutMs: 20 }).ask({}, Q), null);
 });
 
