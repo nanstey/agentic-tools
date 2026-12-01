@@ -30,7 +30,7 @@ Follow the target repo's `CLAUDE.md` / `AGENTS.md` on conflict.
 
 ## Preflight — resolve the tool
 
-Run the bundled `scripts/resolve-tool.sh` (path relative to this skill's directory) to get the invocation; it prints `playwright-cli` or `npx playwright cli`, or exits non-zero when neither is available:
+Run the bundled `scripts/resolve-tool.sh` (path relative to this skill's directory) to get a verified invocation. It checks that the candidate's `--version` command succeeds, and can print a working absolute path without whitespace when the PATH shim fails. It prints `playwright-cli`, `npx playwright cli`, or an absolute binary path, or exits non-zero when none is available:
 
 ```bash
 PW="$(bash scripts/resolve-tool.sh)" || { echo "playwright-cli not found"; exit 1; }
@@ -46,7 +46,7 @@ Deterministic helpers so the agent reads a result instead of choosing (paths rel
 
 | Script | Purpose |
 | --- | --- |
-| `scripts/resolve-tool.sh` | Print the playwright-cli invocation (`playwright-cli` or `npx playwright cli`); non-zero exit when absent. |
+| `scripts/resolve-tool.sh` | Print a verified playwright-cli invocation (`playwright-cli`, `npx playwright cli`, or an absolute binary path); non-zero exit when no candidate works. |
 | `scripts/capture-dir.sh` | Print the canonical, private off-tree capture dir for the current repository and branch. Invoke it by absolute installed-skill path while the shell cwd is the target repository. |
 | `scripts/scroll-capture.sh <url> <out.webm> [w] [h] [px_per_sec]` | Record a smooth, correctly-sized full-page scroll (no gray margins) at a constant, relaxed speed via a `run-code` hero script. |
 | `scripts/encode-mp4.sh <in> <out.mp4> [crf] [width]` | Transcode a recording to a GitHub-playable H.264 mp4 at native resolution; pass a smaller width/higher crf to shrink for a PR. |
@@ -81,7 +81,7 @@ Resolve these yourself: tool absent (install), site unreachable (start it), ambi
 
 ## playwright-cli Recipes
 
-These use the companion `playwright-cli` skill's commands; see it for full semantics. Recipes write `playwright-cli` for brevity — if Preflight resolved the npx form, substitute `npx playwright cli` (`$PW`). All commands share one named session (`-s=capture`) so state and viewport persist across pages, and write into the off-tree capture dir `$CAP`. Set `VISUAL_CAPTURE_SKILL_DIR` to the absolute installed-skill path, then invoke the helper while cwd is the target repository, never from the skill directory. It accepts no output-root argument:
+These use the companion `playwright-cli` skill's commands; see it for full semantics. Recipes write `playwright-cli` for brevity — substitute the resolved `$PW` invocation, including an absolute path when printed. The resolver excludes absolute paths containing whitespace so the existing unquoted `$PW` call pattern remains usable. All commands share one named session (`-s=capture`) so state and viewport persist across pages, and write into the off-tree capture dir `$CAP`. Set `VISUAL_CAPTURE_SKILL_DIR` to the absolute installed-skill path, then invoke the helper while cwd is the target repository, never from the skill directory. It accepts no output-root argument:
 
 ```bash
 REPO_ROOT="$(git rev-parse --show-toplevel)"
