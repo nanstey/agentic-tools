@@ -59,7 +59,7 @@ prflow is scheduler- and agent-agnostic. `prflow watch` prints the actionable re
 
 | Kind | Action | Preconditions | Otherwise |
 | --- | --- | --- | --- |
-| `cleanup` | For ordinary worktrees, archive a clean merged/closed PR and delete the local branch only for merged PRs. For persistent `prflow-review/` worktrees, require a clean tree and no busy/open or unowned Pi session, close only idle prflow-launched terminals, archive on close/merge, and delete the local branch for either state. | PR merged or closed; review worktrees also require all Pi sessions verified and owned | Asks you (`needs-decision`) once; never archives dirty worktrees or review worktrees with busy, open, or unowned Pi sessions |
+| `cleanup` | For ordinary worktrees, archive a clean merged/closed PR and delete the local branch only for merged PRs. Wait for a later tick while an agent in the worktree is `working`; ask once when agent state cannot be read, including when Orca does not list the worktree. For persistent `prflow-review/` worktrees, require a clean tree and no busy/open or unowned Pi session, close only idle prflow-launched terminals, archive on close/merge, and delete the local branch for either state. | PR merged or closed; review worktrees also require all Pi sessions verified and owned | Asks you (`needs-decision`) once; never archives dirty worktrees or review worktrees with busy, open, or unowned Pi sessions |
 
 Each live action writes its dispatch row and a `dispatched` event before the command, then records `done` with an `archived` event, or `failed` with `action-failed`. An interrupted action is settled or marked stale on the next tick. All rails apply.
 

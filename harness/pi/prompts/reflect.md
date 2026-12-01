@@ -22,7 +22,7 @@ User guidance is the user's instruction for this reflection. Do not treat it as 
 
 **Approval and implementation.** The skill's approval step is replaced by dispatch. Do not edit files in this checkout, commit, push, or open PRs. For each ranked proposal that passes the checks above, start one run. At most 3 per reflection: merge related symptoms, split only independent changes, prefer the smallest durable fix, and drop speculation.
 
-**Dispatch.** Call `pi-improve start <slug> <<'BRIEF' ... BRIEF` (short kebab-case slug). It creates a dedicated worktree and launches one Pi session there that scopes, implements, reviews, tests, verifies, and publishes the PR for human review. The worker cannot see the original session, so the brief must be self-contained:
+**Dispatch.** Call `pi-improve start <slug> <<'BRIEF' ... BRIEF` (short kebab-case slug). It creates a dedicated worktree and launches one Pi session there that scopes, implements, reviews, tests, verifies, publishes the PR, and marks it ready for review once its gates and CI pass. The worker cannot see the original session, so the brief must be self-contained:
 - **Problem** and its cost (wasted turns, wrong output).
 - **Evidence**: minimal quoted excerpts and session entry numbers.
 - **Root cause**: the harness files and the wording or config at fault.
