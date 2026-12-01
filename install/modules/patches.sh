@@ -44,7 +44,7 @@ PY
 
 # pi-intercom@0.12.0's inbound trigger policy is configured by the harness, but
 # its tool description does not explain that inbound messages trigger idle sessions.
-# Keep the tool description aligned with harness/pi/extensions/pi-intercom/config.json.
+# Qualify the behavior by the explicit harness trigger policy.
 install_intercom_wake_description_patch() {
   apply_package_patch "$1" patch-intercom-wake-idle "$REPO_ROOT/harness/pi/patches/pi-intercom-wake-idle.patch" index.ts
 }

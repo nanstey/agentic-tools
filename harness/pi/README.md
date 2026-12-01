@@ -146,6 +146,9 @@ installs and then exits 1.
 - **`@heyhuynhgiabuu/pi-diff`:** 0.9.3 catches native dynamic-import errors before Pi's
   loader can supply its SDK aliases. The patch uses static imports of the host SDK and TUI;
   it does not install a separate SDK. Drop it once upstream uses host-compatible imports.
+- **`pi-intercom`:** 0.12.0's tool description does not document the configured inbound-trigger behavior.
+  The patch clarifies that the harness setting `inboundTrigger: "always"` starts a turn for
+  messages received by an idle session. Users who override that setting can disable this behavior.
 - **`pi-fallback-models`:** 0.1.1 classifies Anthropic's "You're out of extra usage" 400 as
   ignorable, so no fallback happens on that quota error. The quota patch adds that phrase.
   It remains available to the main session. Every managed role profile excludes it because
