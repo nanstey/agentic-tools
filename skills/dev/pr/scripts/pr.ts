@@ -22,6 +22,7 @@ import { disclosureHeader, markerCommand, packetCommand, reactCommand, reviewCom
 import { docsOnlyCommand } from "./phases/06-docs-only.ts";
 import { threads, rerequest, threadCommand } from "./phases/07-threads.ts";
 import { cleanupCommand, mergeCommand } from "./phases/10-merge.ts";
+import { jevFromEnv, type Judge } from "../../../../lib/system-one.ts";
 
 export { AUTHORIZATION_TABLE, renderAuthorizationTable, nextPhase, isPlaceholderDescription };
 export type { CommandRunner, Clock };
@@ -42,13 +43,13 @@ const MUTATIONS: Record<string, MutationHandler> = {
   checks: checksCommand,
 };
 
-export async function execute(args: string[], runner: CommandRunner = systemRunner, clock: Clock = systemClock): Promise<unknown> {
+export async function execute(args: string[], runner: CommandRunner = systemRunner, clock: Clock = systemClock, judge: Judge = jevFromEnv()): Promise<unknown> {
   const [command, ...rest] = args;
   if (!command) return blocked("usage", "missing subcommand", "pr <subcommand>");
   parseArguments(rest);
   const routes: Record<string, (values: string[]) => Promise<unknown>> = {
     snapshot: (values) => snapshotCommand(values, runner),
-    next: (values) => nextCommand(values, runner, rerequest),
+    next: (values) => nextCommand(values, runner, rerequest, judge),
     authorize: (values) => authorizeCommand(values, runner),
     run: (values) => runCommand(values, runner, clock, rerequest),
     threads: async (values) => threads(await snapshotTarget(values, runner), runner),

@@ -4,6 +4,7 @@ import { nextPhase } from "./lifecycle.ts";
 import { snapshot, policyHash, targetRoot } from "./resolve.ts";
 import { lifecycleFacts, localHeadUnavailable } from "./facts.ts";
 import { option, positional, boolean, list, modeValue, actionValue, ownerValue } from "../cli/args.ts";
+import type { Judge } from "../../../../../lib/system-one.ts";
 import { requireRun, blocked, invoke, isRecord, type Clock, type CommandRunner } from "./runner.ts";
 import { changeRun, finishRun, getRun, identityOf, startRun, statePath } from "./run.ts";
 
@@ -45,14 +46,14 @@ export async function snapshotCommand(args: string[], runner: CommandRunner): Pr
   }
   return { snapshot: pr, policy };
 }
-export async function nextCommand(args: string[], runner: CommandRunner, rerequest: Rerequest): Promise<unknown> {
+export async function nextCommand(args: string[], runner: CommandRunner, rerequest: Rerequest, judge: Judge): Promise<unknown> {
   const idValue = option(args, "--run");
   const result = await snapshotCommand(args, runner);
   if (isRecord(result) && result.exists === false) return nextPhase({ resolved: true, exists: false });
   const pr = await snapshotTarget(args, runner);
   const store = readPrStore(statePath(pr), identityOf(pr));
   const run = idValue ? store.runs[requireRun(idValue)] : undefined;
-  const facts = await lifecycleFacts(pr, args, runner, rerequest);
+  const facts = await lifecycleFacts(pr, args, runner, rerequest, judge);
   let reviewReportComplete = false;
   if (pr.owner === "other" || pr.owner === "fork") {
     try {
@@ -61,7 +62,8 @@ export async function nextCommand(args: string[], runner: CommandRunner, rereque
       reviewReportComplete = packet !== null && ["clean", "changes_required"].includes(packet.verdict);
     } catch (error) { if (!localHeadUnavailable(error)) throw error; }
   }
-  return nextPhase(facts, { phase0Complete: true, owner: pr.owner, automerge: run?.action === "automerge", reviewReportComplete });
+  const phase = nextPhase(facts, { phase0Complete: true, owner: pr.owner, automerge: run?.action === "automerge", reviewReportComplete });
+  return facts.systemOne ? { ...phase, system_one: facts.systemOne } : phase;
 }
 export async function authorizeCommand(args: string[], runner: CommandRunner): Promise<unknown> {
   const action = actionValue(args[0]); const mode = modeValue(args[1] && !args[1]!.startsWith("--") ? args[1] : boolean(args, "--force") ? "force" : undefined); const target = option(args, "--pr");
