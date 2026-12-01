@@ -6,6 +6,7 @@ import type { BriefFacts, FeedbackNote } from "../adapters/gh.ts";
 import { reviewFeedback, threadFeedback } from "../../../../../lib/pr/facts.ts";
 import type { ProjectContext } from "./config.ts";
 import type { Actor } from "../../../../../lib/pr/types.ts";
+import type { Answer, Question } from "../../../../../lib/system-one.ts";
 
 export type BriefKind = "ci" | "comments" | "behind" | "nudge" | "restart" | "review" | "review-nudge";
 export const BRIEF_KINDS: readonly BriefKind[] = ["ci", "comments", "behind", "nudge", "restart", "review", "review-nudge"];
@@ -88,12 +89,43 @@ export function logExcerpt(log: string): string {
   return pick.length > 2500 ? pick.slice(-2500) : pick;
 }
 
+/** Version of `CI_CAUSE_QUESTION`; bump when its wording or labels change. */
+export const CI_CAUSE_VERSION = "ci-cause v1";
+
+/** Jev Choice over `{ job_name, excerpt }` for one failed job's log excerpt. */
+export const CI_CAUSE_QUESTION: Question = {
+  type: "choice",
+  instructions: "`excerpt` is the tail of a failed CI job log. What most likely caused the failure?",
+  criteria: {
+    code_or_test: "A compile error, type error, lint error, or a test assertion that fails because of the code under test.",
+    infrastructure: "The runner, network, registry, rate limit, timeout, disk, or service outside the repository failed; rerunning may pass without a code change.",
+    flaky_test: "A test that depends on timing, ordering, or randomness failed in a way that a rerun may pass.",
+    unclear: "The excerpt does not show the cause.",
+  },
+};
+
+/** Below this Choice confidence the brief omits the likely cause. */
+export const CI_CAUSE_MIN_CONFIDENCE = 0.6;
+
+/** A Jev answer to `CI_CAUSE_QUESTION` as `{ label, p }`, or undefined when absent or not a choice. */
+export function likelyCause(a: Answer | undefined): { label: string; p: number } | undefined {
+  return a?.type === "choice" ? { label: a.choice, p: a.confidence } : undefined;
+}
+
 export interface FailedJob {
   name: string;
   url: string | null;
   cancelled?: boolean;
   /** `logExcerpt` output, or why there is none. */
   cause: string;
+  /** Advisory Jev answer to `CI_CAUSE_QUESTION` (`p` is its confidence); absent without a judgment. */
+  likelyCause?: { label: string; p: number };
+}
+
+function likelyCauseLine(j: FailedJob): string {
+  const l = j.likelyCause;
+  if (!l || !(l.p >= CI_CAUSE_MIN_CONFIDENCE)) return "";
+  return `  Likely cause (Jev ${CI_CAUSE_VERSION}, advisory): ${l.label} ${l.p.toFixed(2)}\n`;
 }
 
 export function ciDetails(jobs: FailedJob[]): string {
@@ -101,7 +133,7 @@ export function ciDetails(jobs: FailedJob[]): string {
     .map((j) => {
       if (j.cancelled) return `- **${j.name}**: ${j.url ?? "(no check URL)"}\n  This check was cancelled.`;
       const fence = j.cause.includes("```") ? "~~~~" : "```";
-      return `- **${j.name}**: ${j.url ?? "(no log URL)"}\n  Likely cause, from \`gh run view --log-failed\`:\n\n${fence}\n${j.cause}\n${fence}`;
+      return `- **${j.name}**: ${j.url ?? "(no log URL)"}\n${likelyCauseLine(j)}  Likely cause, from \`gh run view --log-failed\`:\n\n${fence}\n${j.cause}\n${fence}`;
     })
     .join("\n\n");
 }

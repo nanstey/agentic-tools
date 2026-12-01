@@ -37,8 +37,10 @@ import { dryRunBlocked, dryRunSlot, once } from "./actions.ts";
 import {
   behindDetails,
   BRIEF_KINDS,
+  CI_CAUSE_QUESTION,
   ciDetails,
   feedbackItems,
+  likelyCause,
   logExcerpt,
   otherTriggersText,
   parseTemplate,
@@ -241,19 +243,43 @@ const JOB_URL = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/\d+\/job
 
 async function failedJobs(c: Ctx, item: Classification, pr: PrSnapshot): Promise<FailedJob[]> {
   const jobs: FailedJob[] = [];
+  /** Jobs whose `cause` is a real log excerpt. */
+  const excerpted: FailedJob[] = [];
   for (const k of pr.checks) {
     const state = checkState(k as unknown as Record<string, unknown>);
     if (state !== "fail" && state !== "cancelled") continue;
     const m = JOB_URL.exec(k.url ?? "");
     const cancelled = state === "cancelled";
     let cause = "no GitHub Actions log; open the URL";
+    let excerpt = "";
     if (!cancelled && m?.[2] && same(m[1] ?? "", pr.repo) && jobs.length < 5) {
       const r = await c.deps.gh(item.account, jobLogArgs(pr.repo, m[2]));
-      cause = r.ok ? logExcerpt(r.stdout) || "the failed steps' log is empty" : `log unavailable: ${short(r.stderr, 200)}`;
+      excerpt = r.ok ? logExcerpt(r.stdout) : "";
+      cause = r.ok ? excerpt || "the failed steps' log is empty" : `log unavailable: ${short(r.stderr, 200)}`;
     }
-    jobs.push({ name: k.name, url: k.url, cause, ...(cancelled ? { cancelled: true } : {}) });
+    const job: FailedJob = { name: k.name, url: k.url, cause, ...(cancelled ? { cancelled: true } : {}) };
+    jobs.push(job);
+    if (excerpt) excerpted.push(job);
   }
+  await judgeCauses(c, excerpted);
   return jobs;
+}
+
+/**
+ * Ask Jev the likely cause of each excerpted job, in parallel. Advisory: the
+ * answer only adds a line to the brief; prflow never reruns jobs. Without a
+ * judge or answer the job is left unchanged.
+ */
+async function judgeCauses(c: Ctx, jobs: FailedJob[]): Promise<void> {
+  const judge = c.deps.judge;
+  if (!judge) return;
+  await Promise.all(
+    jobs.map(async (j) => {
+      const a = await judge.ask({ job_name: j.name, excerpt: j.cause }, { cause: CI_CAUSE_QUESTION }).catch(() => null);
+      const l = likelyCause(a?.cause);
+      if (l) j.likelyCause = l;
+    }),
+  );
 }
 
 async function buildBrief(c: Ctx, item: Classification, pr: PrSnapshot, wt: OrcaWorktree, prior: Dispatch | null): Promise<string> {

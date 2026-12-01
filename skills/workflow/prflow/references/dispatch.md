@@ -50,7 +50,7 @@ instead of sending it half-filled.
 
 | Kind | Details filled in |
 | --- | --- |
-| `ci` | Each failed or cancelled check: name, log URL, and up to 20 error lines from `gh run view --job <id> --log-failed` (first 5 Actions jobs) |
+| `ci` | Each failed or cancelled check: name, log URL, and up to 20 error lines from `gh run view --job <id> --log-failed` (first 5 Actions jobs). With `TYPESAFE_API_KEY` set, each job with an excerpt also gets an advisory Jev cause (`code_or_test`, `infrastructure`, `flaky_test`, or `unclear`) when its confidence is at least 0.6; without a key, with `AGENTIC_TOOLS_SYSTEM_ONE=0`, or on any API failure, the line is left out. prflow never reruns jobs |
 | `comments` | Human comments and reviews newer than the head commit and the author's last reply, and unresolved threads whose last comment is a human's: author, `file:line`, URL, text. Informational approvals are left out. A bot's change requests and unresolved threads are listed too; its other comments and reviews are not |
 | `behind` | BEHIND or DIRTY merge state; the brief runs `/pr <url>` |
 | `nudge` | Sent once to an idle session whose work is unfinished |

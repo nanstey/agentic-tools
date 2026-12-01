@@ -11,6 +11,8 @@ import type { Config } from "../scripts/core/config.ts";
 import type { PiSession } from "../scripts/adapters/orca.ts";
 import type { Store } from "../scripts/store.ts";
 import { tick, type TickDeps } from "../scripts/tick.ts";
+import { CI_CAUSE_QUESTION } from "../scripts/core/brief.ts";
+import type { Judge } from "../../../../lib/system-one.ts";
 import { AFTER, alice, comment, HEAD, LATER, ok, prResponse, run, thread } from "./fixtures.ts";
 import { cfg, fakeTickDeps, MIN, T0, tempStore, world, type World } from "./state-helpers.ts";
 
@@ -56,7 +58,7 @@ describe("agent dispatch: dry run", () => {
   it("is the default and announces the exact brief and target once, sending nothing", async () => {
     const { w, s } = setup(CI_PR);
     const out = (await runTick(w, s, { omitDispatchFlag: true })).stdout;
-    assert.match(out, /dry-run Acme\/x#1 ci: would launch a fresh Pi session in \/w\/x1; brief ci v4:\n# CI needs attention on Acme\/x#1/);
+    assert.match(out, /dry-run Acme\/x#1 ci: would launch a fresh Pi session in \/w\/x1; brief ci v5:\n# CI needs attention on Acme\/x#1/);
     assert.match(out, /- \*\*test\*\*: https:\/\/github\.com\/Acme\/x\/actions\/runs\/42\/job\/777/);
     assert.match(out, /Error: expected 2, got 3/);
     assert.match(out, /Run `\/pr https:\/\/github\.com\/Acme\/widgets\/pull\/1` for the full PR lifecycle\./);
@@ -72,6 +74,60 @@ describe("agent dispatch: dry run", () => {
     const { w, s } = setup(stale);
     const out = (await runTick(w, s)).stdout;
     assert.ok(out.includes(`- **stale-job**: ${JOB}`));
+  });
+
+  it("adds an advisory Jev cause per excerpted job, asked in parallel, and only at confidence >= 0.6", async () => {
+    // The five sanity-check cases from docs/reports/system-one-opportunities.md (T4), with the reported answers.
+    const cases = [
+      { job: "install", log: "npm ERR! code ETIMEDOUT\nnpm ERR! network request to https://registry.npmjs.org/typescript failed, reason: connect ETIMEDOUT", label: "infrastructure", p: 1.0 },
+      { job: "unit", log: "not ok 3 - adds numbers\nAssertionError [ERR_ASSERTION]: Expected values to be strictly equal: 2 !== 3", label: "code_or_test", p: 0.99 },
+      { job: "typecheck", log: "src/a.ts(4,7): error TS2322: Type 'string' is not assignable to type 'number'.", label: "code_or_test", p: 0.995 },
+      { job: "clock", log: "FAIL test/expiry.test.ts\nexpected token to expire after 1000ms, but it expired after 1003ms (clock drift)", label: "flaky_test", p: 0.88 },
+      { job: "bare", log: "Error: Process completed with exit code 1.", label: "unclear", p: 0.99 },
+    ];
+    const checks = cases.map((c, i) => run(c.job, "COMPLETED", "FAILURE", `https://github.com/Acme/x/actions/runs/42/job/${900 + i}`));
+    const logs = Object.fromEntries(cases.map((c, i) => [String(900 + i), c.log.split("\n").map((l) => `${c.job}\tRun\t2026-01-12T17:00:00.0Z ${l}`).join("\n")]));
+    const { w, s } = setup(prResponse({ decision: null, checks: [...checks, run("e2e", "COMPLETED", "CANCELLED", JOB)] }), { logs });
+    const asked: unknown[] = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const judge: Judge = {
+      async ask(state, questions) {
+        asked.push(state);
+        assert.deepEqual(questions, { cause: CI_CAUSE_QUESTION });
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, 5));
+        inFlight--;
+        const c = cases.find((x) => x.job === (state as { job_name: string }).job_name);
+        return c ? { cause: { type: "choice", choice: c.label, confidence: c.p, probabilities: { [c.label]: c.p } } } : null;
+      },
+    };
+    const out = (await runTick(w, s, { deps: { ...fakeTickDeps(w), judge } })).stdout;
+    assert.equal(asked.length, 5, "cancelled jobs are not asked");
+    assert.equal(maxInFlight, 5);
+    // The state is the brief's `logExcerpt` output (error-like lines only), not the raw log.
+    assert.deepEqual(asked[0], { job_name: "install", excerpt: "npm ERR! network request to https://registry.npmjs.org/typescript failed, reason: connect ETIMEDOUT" });
+    for (const c of cases) assert.ok(out.includes(`- **${c.job}**: `), c.job);
+    assert.match(out, /- \*\*install\*\*: \S+\n  Likely cause \(Jev ci-cause v1, advisory\): infrastructure 1\.00\n  Likely cause, from `gh run view --log-failed`:/);
+    assert.match(out, /Likely cause \(Jev ci-cause v1, advisory\): code_or_test 0\.99\n/);
+    assert.match(out, /Likely cause \(Jev ci-cause v1, advisory\): flaky_test 0\.88\n/);
+    assert.match(out, /Likely cause \(Jev ci-cause v1, advisory\): unclear 0\.99\n/);
+    assert.match(out, /- \*\*e2e\*\*: \S+\n  This check was cancelled\./);
+  });
+
+  it("leaves the brief unchanged without a judgment or below 0.6 confidence", async () => {
+    const briefWith = async (judge: Judge | undefined) => {
+      const { w, s } = setup(CI_PR);
+      const deps = judge ? { ...fakeTickDeps(w), judge } : fakeTickDeps(w);
+      return (await runTick(w, s, { deps })).stdout;
+    };
+    const none = await briefWith(undefined);
+    assert.doesNotMatch(none, /Jev ci-cause/);
+    assert.equal(await briefWith({ ask: async () => null }), none);
+    assert.equal(await briefWith({ ask: async () => ({ cause: { type: "choice", choice: "infrastructure", confidence: 0.59, probabilities: { infrastructure: 0.6 } } }) }), none);
+    assert.equal(await briefWith({ ask: async () => ({ cause: { type: "noul", noul: 0.9 } }) }), none);
+    assert.equal(await briefWith({ ask: () => Promise.reject(new Error("boom")) }), none);
   });
 
   it("names the idle session it would message, and waits silently while one is busy", async () => {
@@ -140,7 +196,7 @@ describe("agent dispatch: live", () => {
       },
     };
     const out = (await runTick(w, s, { live: true, deps })).stdout;
-    assert.deepEqual(seen, ["launched dispatched #1: brief ci v4: launch a fresh Pi session in /w/x1"]);
+    assert.deepEqual(seen, ["launched dispatched #1: brief ci v5: launch a fresh Pi session in /w/x1"]);
     assert.deepEqual(w.effects, [`launch ${WT}`]);
     const d = s.dispatch(1);
     assert.equal(d?.state, "launched");
@@ -160,7 +216,7 @@ describe("agent dispatch: live", () => {
   it("never prompts a busy session: the dispatch stays planned until it is idle", async () => {
     const { w, s } = setup(CI_PR, { terminals: { [WT]: [term("term_a", "t1", T0)] }, agents: [agent("s1", "t1", "working", T0)] });
     const out = (await runTick(w, s, { live: true })).stdout;
-    assert.match(out, /dispatched Acme\/x#1 ci #1: brief ci v4: planned; wait: Pi session term_a is working/);
+    assert.match(out, /dispatched Acme\/x#1 ci #1: brief ci v5: planned; wait: Pi session term_a is working/);
     assert.deepEqual(w.effects, []);
     assert.equal(s.dispatch(1)?.state, "planned");
 
@@ -195,7 +251,7 @@ describe("agent dispatch: live", () => {
     w.terminals[WT] = [term("term_new1", "tab1", T0), term("term_b", "tb", w.clock)];
     w.agents = [agent("s9", "tab1", "done", T0), agent("sb", "tb", "working", w.clock)];
     const out = (await runTick(w, s, { live: true })).stdout;
-    assert.match(out, /dispatched Acme\/x#1 ci #1: brief ci v4: planned; wait: Pi session term_b is working/);
+    assert.match(out, /dispatched Acme\/x#1 ci #1: brief ci v5: planned; wait: Pi session term_b is working/);
     assert.equal(s.dispatch(1)?.state, "planned");
     assert.equal(s.dispatch(1)?.attempts, 2);
     w.agents = [agent("s9", "tab1", "done", T0), agent("sb", "tb", "done", w.clock)];

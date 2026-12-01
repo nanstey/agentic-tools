@@ -4,10 +4,11 @@ import { describe, it } from "node:test";
 import type { BriefFacts } from "../scripts/adapters/gh.ts";
 import { loadTemplates } from "../scripts/agents.ts";
 import { SKILL_DIR } from "../scripts/config.ts";
-import { ciDetails, feedbackItems, logExcerpt, NO_SELF_EDIT, otherTriggersText, parseTemplate, render } from "../scripts/core/brief.ts";
+import { CI_CAUSE_QUESTION, CI_CAUSE_VERSION, ciDetails, feedbackItems, likelyCause, logExcerpt, NO_SELF_EDIT, otherTriggersText, parseTemplate, render } from "../scripts/core/brief.ts";
 
 const T = loadTemplates(join(SKILL_DIR, "templates", "briefs"));
 const u = (login: string) => ({ login, typename: "User" });
+const JEV_CAUSE_NOTE = /A "Likely cause \(Jev …, advisory\)" line[^\n]*?rerun fails again\./;
 
 describe("brief templates", () => {
   it("are versioned and end with the no-self-edit note", () => {
@@ -60,13 +61,14 @@ describe("brief templates", () => {
       const b = T[k].body;
       assert.match(b, /Run `\/pr \{\{pr_url\}\}`/);
       assert.ok(b.includes("This brief authorizes `/pr {{pr_url}}` only, not `/pr merge`, `/pr automerge`, or `force`."));
-      assert.doesNotMatch(b, /force-with-lease|git rebase|Never resolve|request or nudge reviewers|Stop after pushing|rerun/i);
+      // The ci brief's one exception: what to do with an advisory Jev cause line (tested below).
+      assert.doesNotMatch(b.replace(JEV_CAUSE_NOTE, ""), /force-with-lease|git rebase|Never resolve|request or nudge reviewers|Stop after pushing|rerun/i);
       assert.match(b, /\{\{details\}\}/);
     }
   });
 
   it("refuse to render with a missing value or a bad header", () => {
-    assert.throws(() => render(T.ci, {}), /brief ci v4: no value for \{\{repo\}\}/);
+    assert.throws(() => render(T.ci, {}), /brief ci v5: no value for \{\{repo\}\}/);
     assert.throws(() => parseTemplate("ci", "# no header\n"), /first line must be/);
     assert.throws(() => parseTemplate("ci", "<!-- prflow brief: behind v1 -->\nx"), /first line must be/);
   });
@@ -79,6 +81,37 @@ describe("other trigger details", () => {
 });
 
 describe("CI details", () => {
+  const job = { name: "test", url: "https://example/job", cause: "Error: boom" };
+  const plain = "- **test**: https://example/job\n  Likely cause, from `gh run view --log-failed`:\n\n```\nError: boom\n```";
+
+  it("print the log excerpt as today without a Jev cause", () => {
+    assert.equal(ciDetails([job]), plain);
+  });
+
+  it("add an advisory Jev cause line at confidence >= 0.6 only", () => {
+    assert.equal(
+      ciDetails([{ ...job, likelyCause: { label: "infrastructure", p: 0.97 } }]),
+      "- **test**: https://example/job\n  Likely cause (Jev ci-cause v1, advisory): infrastructure 0.97\n  Likely cause, from `gh run view --log-failed`:\n\n```\nError: boom\n```",
+    );
+    assert.match(ciDetails([{ ...job, likelyCause: { label: "flaky_test", p: 0.6 } }]), /advisory\): flaky_test 0\.60\n/);
+    assert.equal(ciDetails([{ ...job, likelyCause: { label: "infrastructure", p: 0.59 } }]), plain);
+    assert.equal(ciDetails([{ ...job, likelyCause: { label: "infrastructure", p: Number.NaN } }]), plain);
+  });
+
+  it("keep the question's labels and turn only choice answers into a cause", () => {
+    assert.equal(CI_CAUSE_VERSION, "ci-cause v1");
+    assert.equal(CI_CAUSE_QUESTION.type, "choice");
+    assert.deepEqual(Object.keys(CI_CAUSE_QUESTION.criteria), ["code_or_test", "infrastructure", "flaky_test", "unclear"]);
+    assert.deepEqual(likelyCause({ type: "choice", choice: "unclear", confidence: 0.99, probabilities: { unclear: 0.99 } }), { label: "unclear", p: 0.99 });
+    assert.equal(likelyCause({ type: "noul", noul: 0.9 }), undefined);
+    assert.equal(likelyCause(undefined), undefined);
+  });
+
+  it("tell the session to rerun through `/pr` before editing code on an infrastructure or flaky cause", () => {
+    assert.match(T.ci.body, JEV_CAUSE_NOTE);
+    assert.match(T.ci.body, /If it says `infrastructure` or `flaky_test`, rerun the failed jobs through `\/pr` before you edit code/);
+  });
+
   it("names cancelled checks and states that they were cancelled", () => {
     assert.equal(ciDetails([{ name: "browser", url: "https://example/check", cancelled: true, cause: "no GitHub Actions log; open the URL" }]), "- **browser**: https://example/check\n  This check was cancelled.");
   });
