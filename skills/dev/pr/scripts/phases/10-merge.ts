@@ -19,8 +19,21 @@ async function checkMergeGates(pr: Snapshot, required: string[], force: boolean,
   if (!required.length) return blocked("required checks", "no required checks supplied", "agent-provided required check list or verified policy proof");
   return waitChecks(pr, required, 30 * 60_000, force, runner, clock);
 }
-async function runGhMerge(pr: Snapshot, subject: string, force: boolean, runner: CommandRunner): Promise<void> {
-  const args = ["pr", "merge", String(pr.number), "--repo", pr.repo, "--squash", "--subject", subject, "--body", "", "--match-head-commit", pr.headRefOid];
+export type MergeMethod = "squash" | "merge" | "rebase";
+type AllowedMethods = { squashMergeAllowed?: unknown; mergeCommitAllowed?: unknown; rebaseMergeAllowed?: unknown };
+// Squash whenever the repository allows it or its settings are unreadable; fall back only when squash is explicitly disabled.
+export async function mergeMethod(pr: Snapshot, runner: CommandRunner): Promise<MergeMethod> {
+  const result = await runner("gh", ["repo", "view", pr.repo, "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"]);
+  let allowed: AllowedMethods;
+  try { allowed = result.ok ? JSON.parse(result.stdout) as AllowedMethods : {}; } catch { allowed = {}; }
+  if (allowed?.squashMergeAllowed !== false) return "squash";
+  if (allowed.mergeCommitAllowed === true) return "merge";
+  if (allowed.rebaseMergeAllowed === true) return "rebase";
+  return blocked("merge method", "repository allows no squash, merge-commit, or rebase merge", "an allowed merge method in repository settings");
+}
+async function runGhMerge(pr: Snapshot, method: MergeMethod, subject: string, force: boolean, runner: CommandRunner): Promise<void> {
+  const message = method === "rebase" ? [] : ["--subject", subject, "--body", ""];
+  const args = ["pr", "merge", String(pr.number), "--repo", pr.repo, `--${method}`, ...message, "--match-head-commit", pr.headRefOid];
   try { await invoke(runner, "gh", args, { write: "merge" }); }
   catch (error) {
     if (!force || !/branch protection|protected branch/i.test(String(error)) || !(await viewerIsAdmin(pr, runner))) throw error;
@@ -32,11 +45,12 @@ export async function merge(pr: Snapshot, runId: string, force: boolean, require
   const checks = await checkMergeGates(pr, required, force, noRequiredChecks, policyProof, runner, clock);
   if (["pending", "failed", "needs_policy_proof"].includes(checks.status)) return { status: checks.status, ...(checks.checks ? { checks: checks.checks } : {}), ...(checks.needs_policy_proof ? { needs_policy_proof: checks.needs_policy_proof } : {}) };
   const subject = squashSubject(pr.title, pr.number);
-  await runGhMerge(pr, subject, force, runner);
+  const method = await mergeMethod(pr, runner);
+  await runGhMerge(pr, method, subject, force, runner);
   const final = await refresh(pr, runner);
-  if (final.state !== "MERGED") return { status: "queued", subject, url: pr.url };
+  if (final.state !== "MERGED") return { status: "queued", method, subject, url: pr.url };
   finishRun(pr, runId, "merged");
-  return { status: "merged", subject, overridden: checks.overridden ?? [] };
+  return { status: "merged", method, subject, overridden: checks.overridden ?? [] };
 }
 function orcaExecutable(): string {
   return process.env.ORCA_CLI_COMMAND ?? (process.env.ORCA_DEV_REPO_ROOT ? "orca-dev" : process.platform === "linux" ? "orca-ide" : "orca");
