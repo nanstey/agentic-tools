@@ -204,8 +204,9 @@ export function chooseTarget(sessions: PiSession[], prior: string | null, o: Tar
       ? { do: "interrupt", session: old, restart: `the previous attempt was still ${old.state} after the ${limitText} limit, so prflow stopped its turn` }
       : { do: "message", session: old, restart: `the previous attempt ran past the ${limitText} limit` };
   if (prior) return { do: "launch", close: old };
-  const idle = others.filter((s) => s.state === "done").sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))[0];
-  return idle ? { do: "message", session: idle, restart: null } : { do: "launch", close: null };
+  const idle = others.filter((s) => s.state === "done").sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0));
+  const target = idle.find((s) => s.kind === "terminal") ?? idle[0];
+  return target ? { do: "message", session: target, restart: null } : { do: "launch", close: null };
 }
 
 /**

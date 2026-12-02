@@ -208,6 +208,12 @@ describe("agent dispatch: live", () => {
     const s = (state: PiSession["state"]): PiSession => ({ handle: "term_a", kind: "terminal", sessionId: null, state, lastActivityAt: 1, lastMessage: null });
     for (const st of ["working", "blocked", "waiting", "unknown"] as const) assert.equal(chooseTarget([s(st)], null).do, "wait", st);
     assert.equal(chooseTarget([s("done")], null).do, "message");
+    const chat = { ...s("done"), handle: "orca_session_id:pi_a", kind: "chat" as const, lastActivityAt: 100 };
+    const terminal = { ...s("done"), handle: "term_a", lastActivityAt: 1 };
+    assert.deepEqual(chooseTarget([chat, terminal], null), { do: "message", session: terminal, restart: null });
+    assert.deepEqual(chooseTarget([chat], null), { do: "message", session: chat, restart: null });
+    const newerTerminal = { ...terminal, handle: "term_b", lastActivityAt: 2 };
+    assert.deepEqual(chooseTarget([terminal, newerTerminal], null), { do: "message", session: newerTerminal, restart: null });
     assert.deepEqual(chooseTarget([], null), { do: "launch", close: null });
     // A retry replaces the earlier session even when it is idle.
     assert.deepEqual(chooseTarget([s("done")], "term_a"), { do: "launch", close: s("done") });
