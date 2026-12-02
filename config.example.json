@@ -62,8 +62,7 @@
     "ignore": ["my-archived-repo"]
   },
   "orchestrator": {
-    "$comment": "orca-orchestrator bot policy. review.autoPost: only for legacy review drafts saved by earlier prflow versions. When true, each run publishes ready legacy drafts through `/pr review <url>` with the draft's Packet section as the matching packet and reports the links; when false (default) they are only summarised. prflow reviewers now post their own reviews and save no drafts. ignore: repos (Orca display name, folder name, or owner/repo) the orchestrator never reports on or acts on; default []. Print the effective values with node skills/agent/orca-orchestrator/scripts/config.ts.",
-    "review": { "autoPost": false },
+    "$comment": "orca-orchestrator bot policy. ignore: repos (Orca display name, folder name, or owner/repo) the orchestrator never reports on or acts on; default []. Print the effective values with node skills/agent/orca-orchestrator/scripts/config.ts.",
     "ignore": ["my-archived-repo"]
   },
   "taskStatus": {

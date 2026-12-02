@@ -1,7 +1,7 @@
 ---
 name: prflow
-description: "Watches open PRs, review requests, and leftover worktrees across accounts: classifies each, keeps a ledger behind safety rails, keeps worktree board columns in step with their PRs, unblocks Blocked cards, archives unused merged worktrees, and hands PR work and PR reviews to Pi sessions that run the `pr` skill. Use when asking which PRs need attention, running or scheduling a tick, managing dispatches and pauses, or listing and showing legacy review drafts."
-argument-hint: "[scan|plan|watch|tick|status|pause|resume|recover <id>|review list|review show <draft-id>|import-legacy|config] [--config <path>] [--user <login>] [--owner <login>] [--repo <owner/repo>] [--format text|json] [--no-worktrees] [--item <owner/repo#N>] [--all] [--sessions] [--dry-run]"
+description: "Watches open PRs, review requests, and leftover worktrees across accounts: classifies each, keeps a ledger behind safety rails, keeps worktree board columns in step with their PRs, unblocks Blocked cards, archives unused merged worktrees, and hands PR work and PR reviews to Pi sessions that run the `pr` skill. Use when asking which PRs need attention, running or scheduling a tick, or managing dispatches and pauses."
+argument-hint: "[scan|plan|watch|tick|status|pause|resume|recover <id>|import-legacy|config] [--config <path>] [--user <login>] [--owner <login>] [--repo <owner/repo>] [--format text|json] [--no-worktrees] [--item <owner/repo#N>] [--all] [--sessions] [--dry-run]"
 user-invocable: true
 disable-model-invocation: false
 ---
@@ -18,7 +18,7 @@ Follow `CLAUDE.md` / `AGENTS.md` on conflict.
 
 ## Required Inputs
 
-1. Command: `scan` (facts), `plan` (classified report), `watch` (scheduled change report), `tick` (scheduled scan, reconcile, and feed), `status`, `pause`, `resume`, `recover <dispatchId>`, `review list|show` (legacy drafts), `import-legacy`, or `config` (resolved accounts). Default `plan`.
+1. Command: `scan` (facts), `plan` (classified report), `watch` (scheduled change report), `tick` (scheduled scan, reconcile, and feed), `status`, `pause`, `resume`, `recover <dispatchId>`, `import-legacy`, or `config` (resolved accounts). Default `plan`.
 2. Optional accounts config. See [Configuration](#configuration).
 
 ## Configuration
@@ -120,12 +120,7 @@ The lifecycle and every event are in `references/dispatch.md`.
 
 Which event the review gets is the `pr` skill's decision (`references/06-review.md`): `APPROVE` for a complete clean packet, `REQUEST_CHANGES` for a complete changes-required packet, `COMMENT` for comment mode, an incomplete packet, or anything else.
 
-Legacy drafts: earlier versions saved a draft under `${state}/drafts/` and posted nothing. New reviews save none. Commands (run on the user's request) still read what exists:
-
-- `prflow review list [--format json]`: every saved legacy draft, its PR and head, GitHub-derived posted state, revision, verdict suggestion, coverage, and comment count. Drafts with mismatched metadata or a changed `review.md` are invalid, not ready.
-- `prflow review show <draft-id>`: a saved legacy draft, account, PR URL, and GitHub-derived posted state.
-
-Status sync still lets an unposted legacy draft saved after the latest posted review on its head set the column. Details, events, and the legacy draft format are in `references/review.md`.
+Details and events are in `references/review.md`.
 
 ## State and Rails
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { makeAct, makeVerify } from "../scripts/actions.ts";
@@ -7,11 +7,10 @@ import { loadTemplates, makeAgentFlow } from "../scripts/agents.ts";
 import { importLegacy, pause, recover } from "../scripts/commands.ts";
 import { SKILL_DIR } from "../scripts/config.ts";
 import type { Config } from "../scripts/core/config.ts";
-import { draftPaths, makeReviewFlow } from "../scripts/review.ts";
-import { textHash } from "../scripts/revisions.ts";
+import { makeReviewFlow } from "../scripts/review.ts";
 import type { Store } from "../scripts/store.ts";
 import { tick, type TickDeps } from "../scripts/tick.ts";
-import { AFTER, alice, DRAFT, HEAD, ME, ok, prResponse, review, run, user } from "./fixtures.ts";
+import { AFTER, alice, HEAD, ME, ok, prResponse, review, run, user } from "./fixtures.ts";
 import { cfg, fakeTickDeps, MIN, T0, tempStore, world, type World } from "./state-helpers.ts";
 
 const TEMPLATES = loadTemplates(join(SKILL_DIR, "templates", "briefs"));
@@ -85,14 +84,6 @@ function orphan(w: World, wt: string, handle: string) {
 /** The reviewer's `/pr review` ran: GitHub shows its submitted review of `oid`, and the request is gone. */
 function post(w: World, state = "COMMENTED", oid = HEAD, head = HEAD) {
   w.reviewPrs[KEY] = prResponse({ decision: "REVIEW_REQUIRED", requests: [], head, reviews: [review(user(ME), state, AFTER, "", oid)] });
-}
-
-/** A legacy draft: reviewers no longer write these, but status sync and `review list` still read them. */
-function saveDraft(s: Store, text = DRAFT, head8 = H8) {
-  const p = draftPaths(s.dir, "Acme/x", 5, head8);
-  mkdirSync(p.dir, { recursive: true });
-  writeFileSync(p.file, text);
-  return p;
 }
 
 describe("review dispatch: dry run", () => {
@@ -485,7 +476,7 @@ describe("review dispatch: monitor and recovery", () => {
 });
 
 describe("review dispatch: posted review and reap", () => {
-  async function drafted(state = "CHANGES_REQUESTED") {
+  async function reviewed(state = "CHANGES_REQUESTED") {
     const { w, s } = setup();
     await runTick(w, s, { live: true });
     w.clock += 15 * MIN;
@@ -495,7 +486,7 @@ describe("review dispatch: posted review and reap", () => {
   }
 
   it("records review-posted once and preserves the clean worktree while the PR is open", async () => {
-    const { w, s } = await drafted();
+    const { w, s } = await reviewed();
     const out = (await runTick(w, s, { live: true })).stdout;
     assert.match(out, /session-finished Acme\/x#5 review-requested #1: review posted \(CHANGES_REQUESTED at c0ffee11\)/);
     assert.match(out, /review-posted Acme\/x#5 review-requested #1: CHANGES_REQUESTED review by octocat at c0ffee11/);
@@ -553,7 +544,7 @@ describe("review dispatch: posted review and reap", () => {
   });
 
   it("never archives a dirty review worktree or one with unpushed commits", async () => {
-    const { w, s } = await drafted();
+    const { w, s } = await reviewed();
     w.dirty[RPATH] = 2;
     let out = (await runTick(w, s, { live: true })).stdout;
     assert.doesNotMatch(out, /archived Acme\/x#5/);
@@ -566,7 +557,7 @@ describe("review dispatch: posted review and reap", () => {
   });
 
   it("waits while any Pi session in the review worktree is busy", async () => {
-    const { w, s } = await drafted();
+    const { w, s } = await reviewed();
     (w.terminals[RWT] ??= []).push({ handle: "term_other", worktreeId: RWT, tabId: "tabX", leafId: "l", agentIdentity: "pi", lastOutputAt: w.clock });
     await runTick(w, s, { live: true });
     assert.equal(s.dispatch(1)?.state, "done");
@@ -574,14 +565,14 @@ describe("review dispatch: posted review and reap", () => {
   });
 
   it("only announces the reap in review dry run", async () => {
-    const { w, s } = await drafted();
+    const { w, s } = await reviewed();
     const out = (await runTick(w, s)).stdout;
     assert.doesNotMatch(out, /would archive/);
     assert.equal(w.effects.some((e) => e.startsWith("archive")), false);
   });
 
   it("keeps the worktree and asks when archiving fails", async () => {
-    const { w, s } = await drafted();
+    const { w, s } = await reviewed();
     w.archiveFails[RPATH] = "busy";
     const out = (await runTick(w, s, { live: true })).stdout;
     assert.doesNotMatch(out, /could not archive/);
@@ -605,16 +596,7 @@ describe("review worktree status sync", () => {
     assert.equal(dryWorld.effects.some((e) => e.startsWith("status ")), false);
   });
 
-  it("marks saved drafts unread and submitted reviews read once per head", async () => {
-    const draftWorld = world({ reviewPrs: { [KEY]: REQ() }, worktrees: [MAIN, row("reviewing", `draft: request-changes, 2 inline, not posted`)] });
-    const draftStore = tempStore();
-    saveDraft(draftStore);
-    await runTick(draftWorld, draftStore, { live: true });
-    assert.ok(draftWorld.effects.includes(`status ${RPATH} review-changes draft: request-changes, 2 inline, not posted --unread`));
-    draftWorld.clock += 15 * MIN;
-    await runTick(draftWorld, draftStore, { live: true });
-    assert.equal(draftWorld.effects.filter((e) => e.endsWith("--unread")).length, 1);
-
+  it("marks submitted reviews read once per head", async () => {
     const posted = review(user(ME), "APPROVED", AFTER, "approved", HEAD);
     const postedWorld = world({ reviewPrs: { [KEY]: REQ({ reviews: [posted] }) }, worktrees: [MAIN, row("review-approved", `approved at ${H8}`, true)] });
     const postedStore = tempStore();
@@ -676,14 +658,6 @@ describe("review worktree status sync", () => {
     assert.equal(dryWorld.effects.some((e) => e.startsWith("link ")), false);
   });
 
-  it("shows an incomplete draft as incomplete in the status comment", async () => {
-    const draftWorld = world({ reviewPrs: { [KEY]: REQ() }, worktrees: [MAIN, row()] });
-    const draftStore = tempStore();
-    saveDraft(draftStore, DRAFT.replace("Verdict: request-changes\nCoverage: complete", "Verdict: comment\nCoverage: incomplete (bugs row: Agent refused)"));
-    await runTick(draftWorld, draftStore, { live: true });
-    assert.ok(draftWorld.effects.includes(`status ${RPATH} reviewing draft: comment, incomplete, 2 inline, not posted --unread`));
-  });
-
   it("follows a renamed head branch and reports a failed rename once", async () => {
     const { w, s } = setup({ worktrees: [MAIN, { ...row(), displayName: "old-branch" }] });
     w.orcaFails.name = "offline";
@@ -704,49 +678,6 @@ describe("review worktree status sync", () => {
     await runTick(w, s, { live: true });
     assert.ok(w.calls.some((c) => c[0] === "gh" && c.includes("api") && c.some((x) => x.includes("query=query"))));
     assert.ok(w.effects.some((e) => e === `status ${RPATH} reviewing queued ${H8} `), JSON.stringify({ effects: w.effects, calls: w.calls }));
-  });
-});
-
-describe("legacy review draft revisions", () => {
-  const APPROVE = DRAFT.replace("Verdict: request-changes", "Verdict: approve").replace("One blocking finding: F1 in src/a.ts.", "Fixed; approving.");
-  /** Legacy revision metadata read from before publication moved to the `pr` skill. */
-  function markPosted(s: Store, text: string, rev: number, event: string) {
-    const p = draftPaths(s.dir, "Acme/x", 5, H8);
-    mkdirSync(p.dir, { recursive: true });
-    writeFileSync(join(p.dir, "posted.json"), `${JSON.stringify({ revisions: [{ rev, hash: textHash(text), event, at: T0, comments: [] }] })}\n`);
-  }
-
-  it("a legacy draft rewritten after its post is a new revision that wins status sync until it is posted", async () => {
-    const { w, s } = setup();
-    await runTick(w, s, { live: true });
-    w.clock += 15 * MIN;
-    session(w, RWT, "term_new1", "done", w.clock - MIN, "Draft written.");
-    saveDraft(s);
-    s.transition(1, "done", w.clock);
-
-    // Posted as COMMENT; GitHub shows it.
-    markPosted(s, DRAFT, 1, "COMMENT");
-    w.reviewPrs[KEY] = REQ({ requests: [], reviews: [review(user(ME), "COMMENTED", AFTER, "x", HEAD)] });
-    w.clock += 15 * MIN;
-    await runTick(w, s, { live: true });
-    assert.equal(w.effects.at(-1), `status ${RPATH} reviewing commented at ${H8} --read`);
-
-    // Noel tells the reviewer to approve; it rewrites the same file.
-    saveDraft(s, APPROVE);
-    w.clock += 15 * MIN;
-    await runTick(w, s, { live: true });
-    assert.equal(w.effects.at(-1), `status ${RPATH} review-approved draft r2: approve, not posted --unread`);
-    w.clock += 15 * MIN;
-    const before = w.effects.length;
-    await runTick(w, s, { live: true });
-    assert.equal(w.effects.length, before, "the newer revision keeps its status; the older COMMENT does not win it back");
-
-    // Revision 2 is posted as APPROVE; the posted review wins again.
-    markPosted(s, APPROVE, 2, "APPROVE");
-    w.reviewPrs[KEY] = REQ({ requests: [], reviews: [review(user(ME), "COMMENTED", AFTER, "x", HEAD), review(user(ME), "APPROVED", "2026-01-10T14:00:00Z", "y", HEAD)] });
-    w.clock += 15 * MIN;
-    await runTick(w, s, { live: true });
-    assert.equal(w.effects.at(-1), `status ${RPATH} review-approved approved at ${H8} --read`);
   });
 });
 

@@ -11,7 +11,6 @@ All state lives in one directory, `${XDG_STATE_HOME:-~/.local/state}/prflow/`
 | `paused` | Present while prflow is paused; holds the reason |
 | `events.jsonl` | Append-only event feed for the orchestration layer |
 | `watch-<name>.txt` | `prflow watch` state (unchanged from phase 1) |
-| `drafts/<owner>-<repo>-<n>/<head8>/` | Legacy: one review draft saved by an earlier version (`review.md`, `meta.json`). Nothing writes it now; `review list` and `review show` still read it; see `references/review.md` |
 
 Only prflow writes these files. Use `pause`, `resume`, `recover`, `review`, and `import-legacy`.
 

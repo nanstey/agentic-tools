@@ -1,6 +1,6 @@
 # prflow reviews
 
-How `prflow tick` turns a `review-requested` PR into a reviewer session that posts its review with `/pr review <pr_url>`, and how it sees that the review reached GitHub. Code: `scripts/review.ts` (flow), `scripts/review-cmd.ts` (read-only list/show of legacy drafts), `scripts/core/draft.ts` (legacy draft format and parsing), `templates/briefs/review.md` and `review-nudge.md` (briefs).
+How `prflow tick` turns a `review-requested` PR into a reviewer session that posts its review with `/pr review <pr_url>`, and how it sees that the review reached GitHub. Code: `scripts/review.ts` (flow), `templates/briefs/review.md` and `review-nudge.md` (briefs).
 
 ## Switch
 
@@ -47,17 +47,6 @@ non-pending review whose commit starts with the dispatch's head8 (`reviewOnHead`
 Reviews by other accounts, pending reviews, and reviews of another head do not count.
 
 `review-posted` is reported only while the PR is still in the tick's scan (open). A review posted just before the PR closes or merges finishes its dispatch (the request is gone) but emits no `review-posted`.
-
-## Legacy draft revisions
-
-New reviewers save no drafts. Drafts saved by earlier versions can still be listed and shown, and their revision history is read by `scripts/revisions.ts`.
-
-| Rule | Behaviour |
-| --- | --- |
-| Revision | Legacy `posted.json` and ledger history may show revision numbers; current publication uses `/pr review` and does not create prflow revision history |
-| Event | Tick no longer emits `review-drafted`; `review-posted` replaces it (see Events) |
-| Status | GitHub's current submitted review takes precedence; otherwise the saved draft status and verdict are shown |
-
 
 ## Lifecycle
 
@@ -147,7 +136,7 @@ failed rename does not stop the review; status sync retries it.
 
 The reviewer makes no Orca write. Tick synchronizes status and unread state from the posted review.
 
-Status sync runs for open PR review worktrees, including those that drop out of search, and writes only when status, comment, or unread state differs. It fetches a missing PR snapshot read-only. Priority: draft PR; current head with neither posted review nor saved legacy draft (reviewing/checks/queued); an unposted legacy draft revision saved after the latest posted review on this head; latest posted review on this head; saved legacy draft verdict. A newly seen post sets read once; a legacy draft sets unread once per head. Manual status changes are overwritten on the next tick. Failed writes are retried while fields still differ; the `action-failed` event is deduplicated.
+Status sync runs for open PR review worktrees, including those that drop out of search, and writes only when status, comment, or unread state differs. It fetches a missing PR snapshot read-only. Priority: draft PR; current head with no posted review (reviewing/checks/queued); latest posted review on this head. A newly seen post sets read once. Manual status changes are overwritten on the next tick. Failed writes are retried while fields still differ; the `action-failed` event is deduplicated.
 
 Status sync also sets the display name to the PR's current `headRefName`
 when it differs (a new review worktree, a renamed head branch, or a manual
@@ -157,59 +146,10 @@ set <path> display name <branch>` once per worktree and name instead.
 | Current-head outcome | Status | Comment |
 | --- | --- | --- |
 | PR draft | configured `draft` | `PR in draft` |
-| No posted review or saved draft | `reviewing` | `reviewing`, `checks running on`, or `queued` plus head8 |
+| No posted review | `reviewing` | `reviewing`, `checks running on`, or `queued` plus head8 |
 | Submitted `APPROVED` | `approved` | `approved at <head8>` |
 | Submitted `CHANGES_REQUESTED` | `changes` | `changes requested at <head8>` |
 | Submitted `COMMENTED` | `reviewing` | `commented at <head8>` |
-| Legacy saved draft, unposted | based on verdict | `draft: <verdict>, <n> inline, not posted` |
-| Legacy saved incomplete draft | `reviewing` | `draft: comment, incomplete, <n> inline, not posted` |
-| Legacy draft revision metadata | based on verdict | Legacy status text may include a revision number |
-
-## Legacy draft
-
-Earlier versions wrote this; nothing writes it now. Path: `${state}/drafts/<owner>-<repo>-<n>/<head8>/review.md`. Draft id:
-`<owner>-<repo>-<n>-<head8>`. Earlier prflow versions wrote `meta.json` (item, URL, full head
-sha, account, dispatch id) beside it before the reviewer started. The reviewer session can write in that folder, so `review list` and `review show` do not trust `meta.json` alone: they check its item, URL, and head against the draft folder and the review dispatch, and its account against the shared config. A mismatch marks the draft invalid, and `show` prints `invalid` for the PR, head, and account. Without a readable config, the account is not checked and a warning says so. Legacy `posted.json` revision history may remain beside a draft.
-
-```
-<!-- prflow review draft v2 -->
-# Review of owner/repo#N at <head8>
-
-Verdict: comment
-Coverage: complete
-
-## Summary
-
-Posted as the review body.
-
-## Inline comments
-
-### path/to/file.ext:42
-
-Posted on that line (RIGHT side).
-
-### path/to/file.ext:10-14
-
-Posted on that range.
-
-## Notes for Noel
-
-Never posted.
-
-## Packet
-
-The verbatim complete output of `/pr review <pr_url> report`; publication passes this section as the matching packet.
-```
-
-Exactly one verdict word is required: `comment`, `approve`, or `request-changes`.
-The `Coverage:` line is required in v2 drafts: `complete` when every required
-`review-code` row and the candidate verifier ran as child agents, else
-`incomplete (<what did not run, and why>)`. An incomplete draft may only
-suggest `comment`, and a `complete` line contradicted by the packet's own
-first `Verdict:` line (`incomplete`) makes the draft invalid. Legacy v1 drafts
-still parse; their coverage is `incomplete` when the packet verdict says so,
-else `unknown`. `review list`, `review show`, and the worktree status comment
-show an incomplete draft as incomplete, so it is never mistaken for a full one. `None.` under Inline comments means none. Inline paths are relative to the repository root and can target a line or range, for example `### path/to/other.ext:10-14`. Publication formatting and disclosure belong to the `pr` skill.
 
 ## Events
 
@@ -218,6 +158,5 @@ show an incomplete draft as incomplete, so it is never mistaken for a full one. 
 | `dispatched` | A reviewer is planned (before the worktree is created) |
 | `review-started` | The reviewer launched: session, worktree |
 | `review-posted` | GitHub shows the account's review on the dispatched head: state, account, head8. Emitted once per finished dispatch |
-| `review-drafted` | Legacy, no longer emitted; old feeds may hold it |
 | `archived` | The PR is closed or merged and the review worktree is safe to archive |
 | `dry-run`, `needs-decision`, `nudged`, `session-finished`, `session-stale`, `action-failed`, `abandoned`, `paused`, `rail-tripped` | As for Pi dispatch (`references/dispatch.md`) |

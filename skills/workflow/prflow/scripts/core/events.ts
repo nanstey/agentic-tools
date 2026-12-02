@@ -24,8 +24,6 @@ export type EventType =
   | "review-started"
   /** GitHub shows a review by the reviewer's account on the dispatched head (state, head). */
   | "review-posted"
-  /** Legacy: a reviewer session saved a draft review. Old feeds may still hold it; prflow no longer emits it. */
-  | "review-drafted"
   /** A Blocked worktree's unblock conditions held and prflow moved its card out. */
   | "unblocked"
   /** prflow moved a development worktree's board column to match its sessions and PR. */

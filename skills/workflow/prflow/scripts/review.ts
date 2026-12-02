@@ -30,15 +30,12 @@
  * is busy or open, and every Pi session is prflow-launched.
  *
  * Status sync (with monitor): each open PR's review worktree gets its board
- * status and comment, and its display name follows the PR's head branch. A
- * legacy draft saved before reviewers posted themselves and not posted yet
- * still wins over an older review (`scripts/revisions.ts`).
+ * status and comment from the review GitHub shows, and its display name
+ * follows the PR's head branch.
  *
  * Review dry run (`review.dryRun`, default true) makes the same reads and
  * announces the exact target and brief once per head as a `dry-run` event.
  */
-import { join } from "node:path";
-import { readOrNull } from "../../../../lib/runtime.ts";
 import { briefArgs, parseBriefFacts } from "./adapters/gh.ts";
 import { safeBranch } from "./adapters/git.ts";
 import {
@@ -59,11 +56,9 @@ import { chooseTarget, deliver, ev, monitorOne, OrcaView, short, type Ctx, type 
 import { approvalsText, previousText, render, reviewProjectContextText } from "./core/brief.ts";
 import { otherApprovals } from "./core/classify.ts";
 import { projectFor, type Config } from "./core/config.ts";
-import { draftFolder, draftId, parseDraft, type Draft, type DraftMeta } from "./core/draft.ts";
 import { MINUTE_MS, OPEN_STATES } from "./core/rails.ts";
 import type { Classification, PrSnapshot, Review } from "../../../../lib/pr/types.ts";
 import { beginDispatch, finishDispatch } from "./dispatch.ts";
-import { draftRevision } from "./revisions.ts";
 import { fetchReviewPr, type ScanResult } from "./scan.ts";
 import type { Dispatch, Store } from "./store.ts";
 import type { Act, Annotate, Monitor, TickDeps, TickOptions } from "./tick.ts";
@@ -71,42 +66,6 @@ import type { Act, Annotate, Monitor, TickDeps, TickOptions } from "./tick.ts";
 export const REVIEW_KIND = "review-requested";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-
-// ---- legacy drafts on disk (read-only; reviewers no longer write them) ----
-
-export interface DraftPaths {
-  id: string;
-  dir: string;
-  file: string;
-  meta: string;
-}
-
-export function draftPaths(stateDir: string, repo: string, number: number, head8: string): DraftPaths {
-  const dir = join(stateDir, "drafts", draftFolder(repo, number), head8);
-  return { id: draftId(repo, number, head8), dir, file: join(dir, "review.md"), meta: join(dir, "meta.json") };
-}
-
-export interface LoadedDraft {
-  paths: DraftPaths;
-  text: string | null;
-  draft: Draft | null;
-  meta: DraftMeta | null;
-  /** Saved and parseable, so it can be shown. */
-  ok: boolean;
-}
-
-export function loadDraft(paths: DraftPaths): LoadedDraft {
-  const text = readOrNull(paths.file);
-  const draft = text === null ? null : parseDraft(text);
-  const rawMeta = readOrNull(paths.meta);
-  let meta: DraftMeta | null = null;
-  try {
-    meta = rawMeta === null ? null : (JSON.parse(rawMeta) as DraftMeta);
-  } catch {
-    meta = null;
-  }
-  return { paths, text, draft, meta, ok: draft !== null && draft.errors.length === 0 };
-}
 
 // ---- flow ----
 
@@ -501,37 +460,23 @@ async function syncStatuses(c: ReviewCtx, result: ScanResult, items: Classificat
       else await nameWorktree(c, wt, pr.branch, key, h8);
     }
     const dispatch = c.store.findDispatch(`${pr.repo}#${pr.number}`, h8, REVIEW_KIND);
-    const loaded = loadDraft(draftPaths(c.store.dir, pr.repo, pr.number, h8));
     const own = pr.reviews.filter((r) => r.author?.login.toLowerCase() === pr.account.toLowerCase() && r.at !== null && r.state !== "PENDING" && r.commitOid === pr.headSha).sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
     const posted = own[0];
-    const ownOnHead = own.length;
-    // A saved draft revision that is not posted and is newer than the latest posted review wins; once posted, the review wins.
-    const rev = loaded.ok && loaded.text !== null ? draftRevision(c.store, loaded.paths, loaded.text) : null;
-    const draftWins = !!rev && !rev.posted && (!posted || Date.parse(posted.at ?? "") < rev.mtime);
     let status: string, comment: string;
     let unread: "--unread" | "--read" | undefined;
     let desiredUnread: boolean | undefined;
-    const postedRef = `review-status-posted:${wt.id}:${h8}${ownOnHead > 1 ? `:${posted?.at}` : ""}`;
-    const draftRef = `review-status-draft:${wt.id}:${h8}${rev && rev.rev > 1 ? `:r${rev.rev}` : ""}`;
+    const postedRef = `review-status-posted:${wt.id}:${h8}${own.length > 1 ? `:${posted?.at}` : ""}`;
     if (pr.isDraft) { status = c.cfg.review.statuses.draft; comment = "PR in draft"; }
-    else if (!posted && !loaded.ok) {
+    else if (!posted) {
       status = c.cfg.review.statuses.reviewing;
       comment = dispatch && OPEN_STATES.includes(dispatch.state as typeof OPEN_STATES[number]) ? `reviewing ${h8}` : item?.status.includes("required checks pending") ? `checks running on ${h8}` : `queued ${h8}`;
-    } else if (posted && !draftWins) {
+    } else {
       const mapping = posted.state === "APPROVED" ? [c.cfg.review.statuses.approved, "approved"] : posted.state === "CHANGES_REQUESTED" ? [c.cfg.review.statuses.changes, "changes requested"] : [c.cfg.review.statuses.reviewing, "commented"];
       status = mapping[0] as string; comment = `${mapping[1]} at ${h8}`;
       desiredUnread = false;
       if (!c.store.hasLedgerRef(postedRef) && wt.isUnread !== false) unread = "--read";
-    } else {
-      const verdict = loaded.draft?.verdict ?? "comment";
-      status = verdict === "approve" ? c.cfg.review.statuses.approved : verdict === "request-changes" ? c.cfg.review.statuses.changes : c.cfg.review.statuses.reviewing;
-      const incomplete = loaded.draft?.coverage === "incomplete" ? ", incomplete" : "";
-      comment = rev && rev.rev > 1 ? `draft r${rev.rev}: ${verdict}${incomplete}, not posted` : `draft: ${verdict}${incomplete}, ${loaded.draft?.comments.length ?? 0} inline, not posted`;
-      desiredUnread = true;
-      if (!c.store.hasLedgerRef(draftRef) && wt.isUnread !== true) unread = "--unread";
     }
     if (desiredUnread === false && !c.store.hasLedgerRef(postedRef) && wt.isUnread === false) c.store.addLedger({ at: c.ctx.now, item: key, version: h8, kind: REVIEW_KIND, outcome: "posted-status-seen", detail: comment, source: "prflow", ref: postedRef });
-    if (desiredUnread === true && !c.store.hasLedgerRef(draftRef) && wt.isUnread === true) c.store.addLedger({ at: c.ctx.now, item: key, version: h8, kind: REVIEW_KIND, outcome: "draft-status-seen", detail: comment, source: "prflow", ref: draftRef });
     if (wt.workspaceStatus === status && wt.comment === comment && unread === undefined) continue;
     const ref = `review-status:${wt.id}:${h8}`;
     const writeKey = `${wt.id}:${status}:${comment}`;
@@ -543,7 +488,6 @@ async function syncStatuses(c: ReviewCtx, result: ScanResult, items: Classificat
       continue;
     }
     if (desiredUnread === false && !c.store.hasLedgerRef(postedRef)) c.store.addLedger({ at: c.ctx.now, item: key, version: h8, kind: REVIEW_KIND, outcome: "posted-status-seen", detail: comment, source: "prflow", ref: postedRef });
-    if (desiredUnread === true && !c.store.hasLedgerRef(draftRef)) c.store.addLedger({ at: c.ctx.now, item: key, version: h8, kind: REVIEW_KIND, outcome: "draft-status-seen", detail: comment, source: "prflow", ref: draftRef });
   }
 }
 
