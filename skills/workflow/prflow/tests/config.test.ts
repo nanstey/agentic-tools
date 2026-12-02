@@ -116,8 +116,8 @@ describe("parseConfig", () => {
   });
 
   it("ignores the removed startsPerTick, perHour, and perDay rails", () => {
-    const cfg = parse({ accounts: [{ login: "a" }], rails: { startsPerTick: 6, perHour: 12, perDay: 100000, maxOpen: 6 } });
-    assert.deepEqual(cfg.rails, { ...DEFAULT_RAILS, maxOpen: 6 });
+    const cfg = parse({ accounts: [{ login: "a" }], rails: { startsPerTick: 6, perHour: 12, perDay: 100000, maxOpen: 7 } });
+    assert.deepEqual(cfg.rails, { ...DEFAULT_RAILS, maxOpen: 7 });
   });
 
   const bad: [string, unknown, RegExp][] = [

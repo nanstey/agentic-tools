@@ -249,7 +249,7 @@ export interface Rails {
 }
 
 export const DEFAULT_RAILS: Rails = {
-  maxOpen: 5,
+  maxOpen: 6,
   loopSameVersion: 3,
   loopAcrossVersions: 8,
   backoffBaseMinutes: 15,
