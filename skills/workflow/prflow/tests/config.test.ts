@@ -115,6 +115,11 @@ describe("parseConfig", () => {
     assert.deepEqual(cfg.rails, { ...DEFAULT_RAILS, perHour: 2, leaseMinutes: 10 });
   });
 
+  it("ignores the removed startsPerTick and perDay rails", () => {
+    const cfg = parse({ accounts: [{ login: "a" }], rails: { startsPerTick: 6, perDay: 100000, perHour: 12 } });
+    assert.deepEqual(cfg.rails, { ...DEFAULT_RAILS, perHour: 12 });
+  });
+
   const bad: [string, unknown, RegExp][] = [
     ["invalid JSON", undefined, /invalid JSON/],
     ["no accounts", { accounts: [] }, /non-empty array/],
@@ -130,8 +135,8 @@ describe("parseConfig", () => {
     ["shared owner", { accounts: [{ login: "a", owners: ["O"] }, { login: "b", owners: ["o"] }] }, /owner o is assigned to both a and b/],
     ["rails not object", { accounts: [{ login: "a" }], rails: [] }, /rails must be an object/],
     ["unknown rail", { accounts: [{ login: "a" }], rails: { turbo: 1 } }, /rails: unknown key "turbo"/],
-    ["zero rail", { accounts: [{ login: "a" }], rails: { perDay: 0 } }, /rails\.perDay must be an integer/],
-    ["fractional rail", { accounts: [{ login: "a" }], rails: { perDay: 1.5 } }, /rails\.perDay/],
+    ["zero rail", { accounts: [{ login: "a" }], rails: { perHour: 0 } }, /rails\.perHour must be an integer/],
+    ["fractional rail", { accounts: [{ login: "a" }], rails: { perHour: 1.5 } }, /rails\.perHour/],
     ["actions not object", { accounts: [{ login: "a" }], actions: true }, /actions must be an object/],
     ["unknown action key", { accounts: [{ login: "a" }], actions: { merge: true } }, /actions: unknown key "merge"/],
     ["dryRun not boolean", { accounts: [{ login: "a" }], actions: { dryRun: "no" } }, /actions\.dryRun must be a boolean/],

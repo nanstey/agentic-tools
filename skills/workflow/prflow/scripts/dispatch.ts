@@ -3,14 +3,15 @@
  * planned -> launched -> working -> done | failed | stale | abandoned.
  *
  * `beginDispatch` is the only way to start work. It enforces idempotency on
- * (item, version, kind), pauses, retries, the loop breaker, and the caps, then
+ * (item, version, kind), pauses, retries, the loop breaker, and the caps
+ * (sessionless kinds skip the caps), then
  * writes the `planned` row, a `started` ledger row, and the caller's event, all
  * before the caller performs any side effect.
  */
 import type { Rails } from "./core/config.ts";
 import type { EventInput } from "./core/events.ts";
 import { legacyCovers } from "./core/legacy.ts";
-import { capWindow, checkStart, DAY_MS, HOUR_MS, isOpen, leaseExpired, type DispatchState } from "./core/rails.ts";
+import { capWindow, checkStart, DAY_MS, HOUR_MS, isOpen, isSessionless, leaseExpired, SESSIONLESS_KINDS, type DispatchState } from "./core/rails.ts";
 import type { Kind } from "../../../../lib/pr/types.ts";
 import type { Dispatch, Store } from "./store.ts";
 
@@ -19,8 +20,6 @@ export interface TickContext {
   /** Run id of the current tick (scopes the per-tick cap announcement). */
   tickId: number;
   rails: Rails;
-  /** Starts made so far in this tick; `beginDispatch` increments it. */
-  starts: number;
 }
 
 export interface StartRequest {
@@ -73,13 +72,11 @@ export function beginDispatch(store: Store, ctx: TickContext, req: StartRequest)
   }
 
   const verdict = checkStart(rails, {
-    thisTick: ctx.starts,
-    open: store.openDispatches().length,
-    lastHour: store.countStarts(now - HOUR_MS),
-    lastDay: store.countStarts(now - DAY_MS),
+    open: store.openDispatches().filter((d) => !isSessionless(d.kind)).length,
+    lastHour: store.countStarts(now - HOUR_MS, undefined, undefined, SESSIONLESS_KINDS),
     sameVersion: store.countStarts(now - DAY_MS, item, version),
     acrossVersions: store.countStarts(now - DAY_MS, item),
-  });
+  }, isSessionless(kind));
   if (!verdict.ok && verdict.rail === "loop") {
     store.appendEvent(now, { ...ev, type: "rail-tripped", detail: `loop breaker: ${verdict.reason}` });
     pauseItem(store, now, item, `loop breaker: ${verdict.reason}`, { version, kind });
@@ -96,7 +93,6 @@ export function beginDispatch(store: Store, ctx: TickContext, req: StartRequest)
 
   const d = existing ? store.transition(existing.id, "planned", now, { detail: null }) : store.createDispatch(item, version, kind, now);
   store.addLedger({ at: now, item, version, kind, outcome: "started", dispatchId: d.id, source: "prflow" });
-  ctx.starts++;
   store.appendEvent(now, { ...req.event, ...ev, dispatchId: d.id });
   return { ok: true, dispatch: d };
 }

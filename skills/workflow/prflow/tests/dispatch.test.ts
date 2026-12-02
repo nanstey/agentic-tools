@@ -6,7 +6,7 @@ import { beginDispatch, finishDispatch, reconcile, type StartRequest, type TickC
 import type { Store } from "../scripts/store.ts";
 import { MIN, T0, tempStore } from "./state-helpers.ts";
 
-const ctx = (now = T0, rails: Partial<Rails> = {}, tickId = 1): TickContext => ({ now, tickId, rails: { ...DEFAULT_RAILS, ...rails }, starts: 0 });
+const ctx = (now = T0, rails: Partial<Rails> = {}, tickId = 1): TickContext => ({ now, tickId, rails: { ...DEFAULT_RAILS, ...rails } });
 const req = (item = "Acme/x#1", version = "aaaaaaaa-11111111", kind: StartRequest["kind"] = "ci"): StartRequest => ({
   item,
   version,
@@ -30,7 +30,6 @@ describe("beginDispatch", () => {
     const r = beginDispatch(s, c, req());
     assert.ok(r.ok);
     assert.equal(r.dispatch.state, "planned");
-    assert.equal(c.starts, 1);
     assert.deepEqual(s.ledger().map((l) => l.outcome), ["started"]);
     const [ev] = s.readEventsFrom(0).events;
     assert.deepEqual({ ...ev, ts: "" }, { ts: "", type: "dispatched", item: "Acme/x#1", version: "aaaaaaaa-11111111", kind: "ci", dispatchId: r.dispatch.id, sessionHandle: null, detail: "test" });
@@ -96,30 +95,53 @@ describe("beginDispatch", () => {
 
   it("trips the loop breaker on the 9th start across versions in 24h", () => {
     const s = tempStore();
-    const rails = { perHour: 99, perDay: 99 };
+    const rails = { perHour: 99 };
     for (let i = 0; i < 8; i++) startAndClose(s, ctx(T0 + i * MIN, rails), req("Acme/x#1", `v${i}`), "done");
     const r = beginDispatch(s, ctx(T0 + 9 * MIN, rails), req("Acme/x#1", "v9"));
     assert.ok(!r.ok && r.reason.includes("across versions"));
     assert.equal(s.item("Acme/x#1")?.paused, true);
   });
 
-  it("defers at the per-tick cap and announces it once per tick", () => {
+  it("defers at the open cap and announces it once per tick", () => {
     const s = tempStore();
-    const c = ctx(T0, { startsPerTick: 1 });
+    const c = ctx(T0, { maxOpen: 1 });
     assert.ok(beginDispatch(s, c, req("Acme/a#1")).ok);
-    assert.deepEqual(beginDispatch(s, c, req("Acme/b#2")), { ok: false, reason: "cap startsPerTick reached" });
+    assert.deepEqual(beginDispatch(s, c, req("Acme/b#2")), { ok: false, reason: "cap maxOpen reached" });
     assert.equal(beginDispatch(s, c, req("Acme/c#3")).ok, false);
     assert.equal(types(s).filter((t) => t === "rail-tripped").length, 1);
     assert.equal(s.item("Acme/b#2"), null, "a cap defers; it does not pause");
   });
 
-  it("enforces the open, hourly, and daily caps from the store", () => {
+  it("enforces the open and hourly caps from the store", () => {
     const s = tempStore();
     beginDispatch(s, ctx(), req("Acme/a#1"));
     assert.equal(beginDispatch(s, ctx(T0, { maxOpen: 1 }), req("Acme/b#2")).ok, false);
     assert.equal(beginDispatch(s, ctx(T0, { perHour: 1 }), req("Acme/b#2")).ok, false);
-    assert.equal(beginDispatch(s, ctx(T0 + 2 * HOUR_MS, { perHour: 1, perDay: 1 }), req("Acme/b#2")).ok, false);
     assert.ok(beginDispatch(s, ctx(T0 + 2 * HOUR_MS, { perHour: 1 }), req("Acme/b#2")).ok);
+  });
+
+  it("exempts cleanup and unblock from the caps and leaves them out of the counts", () => {
+    const s = tempStore();
+    const rails = { maxOpen: 1, perHour: 1 };
+    assert.ok(beginDispatch(s, ctx(T0, rails), req("Acme/a#1")).ok);
+    assert.ok(beginDispatch(s, ctx(T0, rails), req("Acme/b#2", "v1", "cleanup")).ok, "cleanup skips full caps");
+    assert.ok(beginDispatch(s, ctx(T0, rails), req("Acme/c#3", "v1", "unblock")).ok, "unblock skips full caps");
+    assert.equal(beginDispatch(s, ctx(T0, rails), req("Acme/d#4")).ok, false, "session starts stay capped");
+
+    const t = tempStore();
+    const loose = { maxOpen: 1, perHour: 2 };
+    for (let i = 0; i < 3; i++) assert.ok(beginDispatch(t, ctx(T0, loose), req(`Acme/w${i}#${i + 1}`, "v1", "cleanup")).ok);
+    assert.ok(beginDispatch(t, ctx(T0, loose), req("Acme/x#9")).ok, "open and recent cleanups do not count");
+    assert.ok(beginDispatch(t, ctx(T0, loose), req("Acme/y#9", "v1", "unblock")).ok);
+  });
+
+  it("still dedups, pauses, and loop-breaks sessionless dispatches", () => {
+    const s = tempStore();
+    const r = req("Acme/a#1", "v1", "cleanup");
+    assert.ok(beginDispatch(s, ctx(), r).ok);
+    assert.equal(beginDispatch(s, ctx(), r).ok, false, "dedup while open");
+    s.pauseItem("Acme/b#2", "test", T0);
+    assert.equal(beginDispatch(s, ctx(), req("Acme/b#2", "v1", "unblock")).ok, false, "item pause");
   });
 
   it("skips work a legacy automation already handled at the same head", () => {

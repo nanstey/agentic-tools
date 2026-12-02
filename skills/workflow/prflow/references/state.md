@@ -92,14 +92,14 @@ All limits come from the config `prflow.rails` object; see `SKILL.md` for defaul
 
 | Rail | Effect |
 | --- | --- |
-| Caps: `startsPerTick`, `maxOpen`, `perHour`, `perDay` | The start waits for a later tick. `rail-tripped` is emitted once per tick (per-tick and open caps), hour, or day |
+| Caps: `maxOpen` open dispatches, `perHour` starts in a rolling hour | The start waits for a later tick. `rail-tripped` is emitted once per tick (`maxOpen`) or hour (`perHour`). Only dispatches that start a Pi session count and are capped; `cleanup` and `unblock` skip the caps |
 | Reviewers: `prflow.review.maxConcurrent` (default 2) | Reviewer dispatches open at once; more wait, with `rail-tripped` once per tick. In dry run it caps announcements per tick |
 | Loop breaker: `loopSameVersion` starts for one item and version, or `loopAcrossVersions` starts for one item, in 24 hours | The item is paused; `rail-tripped` and `paused` are emitted |
 | Backoff: `backoffBaseMinutes`, doubling to `backoffMaxMinutes` | After a failed tick, ticks before the next allowed time exit 0 with no output |
 | Poll budget: `pollBudgetSeconds` | A scan that takes longer fails the tick |
 | Child timeout: `childTimeoutSeconds` | Each `gh`, `git`, or `orca-ide` process is killed after this and counts as failed |
 | Pause | While prflow is paused, `tick` does nothing: no scan, no actions, no output. Its events print on the first tick after `prflow resume`. A paused item is still scanned and reported but starts nothing |
-| Dry run | Config `prflow.actions.dryRun`, `prflow.dispatch.dryRun`, and `prflow.review.dryRun` (each default `true`) or `tick --dry-run`: no side effects; dry-run announcements honour `startsPerTick` |
+| Dry run | Config `prflow.actions.dryRun`, `prflow.dispatch.dryRun`, and `prflow.review.dryRun` (each default `true`) or `tick --dry-run`: no side effects; each action is announced once per item version |
 | Search pacing: `searchGapSeconds`, `searchRetries`, `searchRetrySeconds` | Searches run one at a time, `searchGapSeconds` apart. A search rate limited by GitHub (HTTP 403 secondary limit or 429) waits for `Retry-After`, else `searchRetrySeconds`, and retries up to `searchRetries` times; retry waits in one scan stay within half of `pollBudgetSeconds` |
 | Busy wait: `busyWaitMinutes` | A busy Pi session may hold up a brief this long; then prflow interrupts it and restarts it with the brief (`references/dispatch.md`) |
 

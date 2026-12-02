@@ -493,15 +493,15 @@ describe("agent dispatch: live", () => {
     assert.deepEqual(t.w.effects, [`launch ${WT}`]);
   });
 
-  it("applies the per-tick cap", async () => {
+  it("applies the hourly cap", async () => {
     const s = tempStore();
     const w = world({
       prs: { [KEY]: CI_PR, "Acme/x#2": CI_PR },
       worktrees: [wtRow(), wtRow({ id: "repo1::/w/x2", path: "/w/x2", linkedPR: 2, branch: "refs/heads/other" })],
     });
-    const out = (await runTick(w, s, { live: true, rails: { startsPerTick: 1 } })).stdout;
+    const out = (await runTick(w, s, { live: true, rails: { perHour: 1 } })).stdout;
     assert.equal(w.effects.length, 1);
-    assert.match(out, /rail-tripped prflow: cap startsPerTick=1 reached/);
+    assert.match(out, /rail-tripped prflow: cap perHour=1 reached/);
   });
 
   it("fails the tick when Orca cannot list agents", async () => {

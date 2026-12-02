@@ -214,14 +214,10 @@ export const DEFAULT_LIMIT = 50;
 
 /** Safety limits for `prflow tick`. Every field has a conservative default. */
 export interface Rails {
-  /** Dispatch starts allowed in one tick. */
-  startsPerTick: number;
-  /** Dispatches open (planned, launched, working) at once. */
+  /** Session dispatches open (planned, launched, working) at once. */
   maxOpen: number;
-  /** Dispatch starts per rolling hour. */
+  /** Session dispatch starts per rolling hour. */
   perHour: number;
-  /** Dispatch starts per rolling 24 hours. */
-  perDay: number;
   /** Starts for one item and version in 24 hours that pause the item. */
   loopSameVersion: number;
   /** Starts for one item across versions in 24 hours that pause the item. */
@@ -255,10 +251,8 @@ export interface Rails {
 }
 
 export const DEFAULT_RAILS: Rails = {
-  startsPerTick: 2,
   maxOpen: 5,
   perHour: 6,
-  perDay: 30,
   loopSameVersion: 3,
   loopAcrossVersions: 8,
   backoffBaseMinutes: 15,
@@ -273,13 +267,19 @@ export const DEFAULT_RAILS: Rails = {
   searchRetrySeconds: 30,
 };
 
-/** Validate a `rails` object: known keys only, positive integers. Missing keys use defaults. */
+/** Removed rails keys an older config may still set; they are ignored. */
+export const OBSOLETE_RAILS: readonly string[] = ["startsPerTick", "perDay"];
+
+/**
+ * Validate a `rails` object: known keys only, positive integers. Missing keys
+ * use defaults; obsolete keys are ignored.
+ */
 function parseRails(v: unknown, fail: (msg: string) => never): Rails {
   if (v === undefined) return { ...DEFAULT_RAILS };
   if (typeof v !== "object" || v === null || Array.isArray(v)) return fail("rails must be an object");
   const out: Rails = { ...DEFAULT_RAILS };
   for (const [k, x] of Object.entries(v)) {
-    if (k === "$comment") continue;
+    if (k === "$comment" || OBSOLETE_RAILS.includes(k)) continue;
     if (!(k in DEFAULT_RAILS)) fail(`rails: unknown key "${k}"`);
     if (typeof x !== "number" || !Number.isInteger(x) || x < 1 || x > 100000)
       fail(`rails.${k} must be an integer from 1 to 100000`);

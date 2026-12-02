@@ -121,7 +121,7 @@ describe("review dispatch: dry run", () => {
   it("caps announcements per tick at review.maxConcurrent", async () => {
     const prs = { [KEY]: REQ(), "Acme/x#6": REQ(), "Acme/x#7": REQ() };
     const { w, s } = setup({}, prs);
-    const c = cfg({ startsPerTick: 5 });
+    const c = cfg();
     const out = (await runTick(w, s, { config: c })).stdout;
     assert.equal(out.match(/dry-run Acme\/x#\d review-requested/g)?.length, 2);
     w.clock += 15 * MIN;
@@ -250,7 +250,7 @@ describe("review dispatch: live", () => {
   it("caps open reviewers at review.maxConcurrent and says so once per tick", async () => {
     const prs = { [KEY]: REQ(), "Acme/x#6": REQ(), "Acme/x#7": REQ() };
     const { w, s } = setup({}, prs);
-    const c = cfg({ startsPerTick: 5 });
+    const c = cfg();
     const out = (await runTick(w, s, { live: true, config: c })).stdout;
     assert.equal(w.effects.filter((e) => e.startsWith("create-worktree")).length, 2);
     assert.equal(out.match(/rail-tripped prflow: cap review\.maxConcurrent=2 reached; further reviewers wait/g)?.length, 1);

@@ -71,16 +71,9 @@ async function live(
   }
 }
 
-/**
- * Dry runs honour the per-tick start cap so they show what one live tick would
- * do. An action announced in an earlier tick takes no slot, as a done dispatch
- * would not in a live tick.
- */
-export function dryRunSlot(r: Pick<Run, "store" | "ctx">, ref: string): boolean {
-  if (r.store.hasLedgerRef(ref)) return false;
-  if (r.ctx.starts >= r.ctx.rails.startsPerTick) return false;
-  r.ctx.starts++;
-  return true;
+/** A dry run announces each action once: false when an earlier tick already announced `ref`. */
+export function dryRunSlot(r: Pick<Run, "store">, ref: string): boolean {
+  return !r.store.hasLedgerRef(ref);
 }
 
 /** Dispatch version for a cleanup: PR state plus the worktree path (one PR may have several). */

@@ -122,7 +122,7 @@ Rules that hold throughout:
 - No worktree, or several matches: `needs-decision` once per item version.
 - `ci` and `behind` briefs wait for running checks to finish.
 - Caps, the loop breaker, pauses, and legacy dedupe apply through
-  `beginDispatch`, as for the safe actions.
+  `beginDispatch`. The sessionless `cleanup` and `unblock` actions skip the caps.
 
 ## Crash safety
 
