@@ -8,6 +8,7 @@ import { chooseTarget, loadTemplates, makeAgentFlow } from "../scripts/agents.ts
 import { pause, recover } from "../scripts/commands.ts";
 import { SKILL_DIR } from "../scripts/config.ts";
 import type { Config } from "../scripts/core/config.ts";
+import type { Extractor } from "../../../../lib/extract.ts";
 import type { PiSession } from "../scripts/adapters/orca.ts";
 import type { Store } from "../scripts/store.ts";
 import { tick, type TickDeps } from "../scripts/tick.ts";
@@ -65,6 +66,26 @@ describe("agent dispatch: dry run", () => {
     assert.deepEqual(s.openDispatches(), []);
     w.clock += 15 * MIN;
     assert.equal((await runTick(w, s, { omitDispatchFlag: true })).stdout, "");
+  });
+
+  it("adds grounded extracted lists to the CI brief, and no extractor or a null one leaves it unchanged", async () => {
+    const { w, s } = setup(CI_PR);
+    const base = (await runTick(w, s)).stdout;
+    const states: string[] = [];
+    const nul: Extractor = { extract: async (state) => (states.push(state), null) };
+    const { w: w0, s: s0 } = setup(CI_PR);
+    assert.equal((await runTick(w0, s0, { deps: { ...fakeTickDeps(w0), extractor: nul } })).stdout, base);
+    assert.deepEqual(states, ["FAIL src/a.test.ts\nError: expected 2, got 3"]);
+    const grounded: Extractor = {
+      extract: async () => ({ failing_tests: { type: "list", value: ["a"], spans: [[5, 18]], p_nulls: [0.01] }, error_locations: { type: "list", value: [], spans: [] } }),
+    };
+    const { w: w1, s: s1 } = setup(CI_PR);
+    const out = (await runTick(w1, s1, { deps: { ...fakeTickDeps(w1), extractor: grounded } })).stdout;
+    assert.match(out, /Quoted from the log by ci-log v1 extraction:\n {2}Failing tests:\n {2}- `src\/a\.test\.ts`\n/);
+    assert.match(out, /Error: expected 2, got 3/);
+    const throws: Extractor = { extract: async () => { throw new Error("boom"); } };
+    const { w: w2, s: s2 } = setup(CI_PR);
+    assert.equal((await runTick(w2, s2, { deps: { ...fakeTickDeps(w2), extractor: throws } })).stdout, base);
   });
 
   it("lists a STALE check as a failed job", async () => {

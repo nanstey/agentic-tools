@@ -37,8 +37,11 @@ import { dryRunBlocked, dryRunSlot, once } from "./actions.ts";
 import {
   behindDetails,
   BRIEF_KINDS,
+  CI_FIELDS,
   ciDetails,
+  ciLogState,
   feedbackItems,
+  groundedCiFacts,
   logExcerpt,
   otherTriggersText,
   parseTemplate,
@@ -49,6 +52,7 @@ import {
   type FailedJob,
   type Template,
 } from "./core/brief.ts";
+import type { Extractor } from "../../../../lib/extract.ts";
 import { summarizeChecks } from "./core/classify.ts";
 import { checkState } from "../../../../lib/pr-state.ts";
 import { projectFor, type Config } from "./core/config.ts";
@@ -240,6 +244,17 @@ export function ev(d: Dispatch) {
 
 const JOB_URL = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/\d+\/job\/(\d+)/;
 
+/** Grounded failing tests and error locations from a job log, or `null` (the excerpt alone). Never throws. */
+async function extractCiFacts(x: Extractor, log: string): Promise<FailedJob["facts"] | null> {
+  const state = ciLogState(log);
+  if (!state) return null;
+  try {
+    return groundedCiFacts(state, await x.extract(state, CI_FIELDS));
+  } catch {
+    return null;
+  }
+}
+
 async function failedJobs(c: Ctx, item: Classification, pr: PrSnapshot): Promise<FailedJob[]> {
   const jobs: FailedJob[] = [];
   for (const k of pr.checks) {
@@ -248,11 +263,13 @@ async function failedJobs(c: Ctx, item: Classification, pr: PrSnapshot): Promise
     const m = JOB_URL.exec(k.url ?? "");
     const cancelled = state === "cancelled";
     let cause = "no GitHub Actions log; open the URL";
+    let facts: FailedJob["facts"] | null = null;
     if (!cancelled && m?.[2] && same(m[1] ?? "", pr.repo) && jobs.length < 5) {
       const r = await c.deps.gh(item.account, jobLogArgs(pr.repo, m[2]));
       cause = r.ok ? logExcerpt(r.stdout) || "the failed steps' log is empty" : `log unavailable: ${short(r.stderr, 200)}`;
+      if (r.ok && c.deps.extractor) facts = await extractCiFacts(c.deps.extractor, r.stdout);
     }
-    jobs.push({ name: k.name, url: k.url, cause, ...(cancelled ? { cancelled: true } : {}) });
+    jobs.push({ name: k.name, url: k.url, cause, ...(cancelled ? { cancelled: true } : {}), ...(facts ? { facts } : {}) });
   }
   return jobs;
 }

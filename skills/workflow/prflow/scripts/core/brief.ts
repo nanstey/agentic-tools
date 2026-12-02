@@ -6,6 +6,7 @@ import type { BriefFacts, FeedbackNote } from "../adapters/gh.ts";
 import { reviewFeedback, threadFeedback } from "../../../../../lib/pr/facts.ts";
 import type { ProjectContext } from "./config.ts";
 import type { Actor } from "../../../../../lib/pr/types.ts";
+import { groundedList, type ExtractAnswer, type FieldSpec } from "../../../../../lib/extract.ts";
 
 export type BriefKind = "ci" | "comments" | "behind" | "nudge" | "restart" | "review" | "review-nudge";
 export const BRIEF_KINDS: readonly BriefKind[] = ["ci", "comments", "behind", "nudge", "restart", "review", "review-nudge"];
@@ -75,17 +76,64 @@ export function feedbackItems(f: BriefFacts, headCommittedDate: string, me: stri
   return out.sort((a, b) => a.at.localeCompare(b.at)).map((x) => x.text);
 }
 
-/** Lines from `gh run view --log-failed` that most likely name the cause (at most 20 lines, 2500 chars). */
-export function logExcerpt(log: string): string {
-  const lines = log
+/** The text of each non-empty line of `gh run view --log-failed`, without job, step, and timestamp. */
+function logLines(log: string): string[] {
+  return log
     .split("\n")
     // `<job>\t<step>\t<timestamp> <text>`: keep the text.
     .map((l) => l.split("\t").slice(-1)[0] ?? "")
     .map((l) => l.replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "").trimEnd())
     .filter((l) => l.trim() !== "");
+}
+
+/** Lines from `gh run view --log-failed` that most likely name the cause (at most 20 lines, 2500 chars). */
+export function logExcerpt(log: string): string {
+  const lines = logLines(log);
   const hits = lines.filter((l) => /error|fail|exception|assert|expected|panic|not ok|✗|×/i.test(l));
   const pick = (hits.length ? hits : lines).slice(-20).join("\n");
   return pick.length > 2500 ? pick.slice(-2500) : pick;
+}
+
+/** Version of the CI log extraction fields; shown in the brief beside the extracted lists. */
+export const CI_EXTRACT_VERSION = "ci-log v1";
+
+/** Fields Clairic extracts from a failed job's log. */
+export const CI_FIELDS: Record<string, FieldSpec> = {
+  failing_tests: { type: "list", items: "text", instructions: "Names of tests that failed" },
+  error_locations: { type: "list", items: "text", instructions: "file:line locations named in error messages" },
+};
+
+const CI_STATE_CHARS = 60_000;
+const CI_ITEMS = 20;
+const CI_ITEM_CHARS = 200;
+
+/** The log text sent for extraction: cleaned lines, the last `CI_STATE_CHARS` characters on a line boundary. */
+export function ciLogState(log: string): string {
+  const text = logLines(log).join("\n");
+  if (text.length <= CI_STATE_CHARS) return text;
+  const tail = text.slice(-CI_STATE_CHARS);
+  const nl = tail.indexOf("\n");
+  return nl >= 0 ? tail.slice(nl + 1) : tail;
+}
+
+export interface CiFacts {
+  failingTests: string[];
+  errorLocations: string[];
+}
+
+/**
+ * The extracted lists, each item re-sliced from `state` by its span, or `null`
+ * (use `logExcerpt` alone) unless both fields are grounded (`groundedList`) and
+ * at least one item was found. Items are deduplicated, single-line, and capped.
+ */
+export function groundedCiFacts(state: string, answers: Record<string, ExtractAnswer> | null): CiFacts | null {
+  if (!answers) return null;
+  const tests = groundedList(state, answers.failing_tests);
+  const locs = groundedList(state, answers.error_locations);
+  if (!tests || !locs) return null;
+  const tidy = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter((x) => x !== "" && !x.includes("\n")))].slice(0, CI_ITEMS).map((x) => clip(x, CI_ITEM_CHARS));
+  const facts = { failingTests: tidy(tests), errorLocations: tidy(locs) };
+  return facts.failingTests.length || facts.errorLocations.length ? facts : null;
 }
 
 export interface FailedJob {
@@ -94,6 +142,13 @@ export interface FailedJob {
   cancelled?: boolean;
   /** `logExcerpt` output, or why there is none. */
   cause: string;
+  /** Lists extracted from the log and quoted from it verbatim; absent when extraction is off or not grounded. */
+  facts?: CiFacts;
+}
+
+function factsText(f: CiFacts): string {
+  const list = (title: string, xs: string[]) => (xs.length ? `  ${title}:\n${xs.map((x) => `  - \`${x.replace(/`/g, "'")}\``).join("\n")}\n` : "");
+  return `\n  Quoted from the log by ${CI_EXTRACT_VERSION} extraction:\n${list("Failing tests", f.failingTests)}${list("Error locations", f.errorLocations)}`;
 }
 
 export function ciDetails(jobs: FailedJob[]): string {
@@ -101,7 +156,8 @@ export function ciDetails(jobs: FailedJob[]): string {
     .map((j) => {
       if (j.cancelled) return `- **${j.name}**: ${j.url ?? "(no check URL)"}\n  This check was cancelled.`;
       const fence = j.cause.includes("```") ? "~~~~" : "```";
-      return `- **${j.name}**: ${j.url ?? "(no log URL)"}\n  Likely cause, from \`gh run view --log-failed\`:\n\n${fence}\n${j.cause}\n${fence}`;
+      const facts = j.facts ? factsText(j.facts) : "";
+      return `- **${j.name}**: ${j.url ?? "(no log URL)"}${facts}\n  Likely cause, from \`gh run view --log-failed\`:\n\n${fence}\n${j.cause}\n${fence}`;
     })
     .join("\n\n");
 }

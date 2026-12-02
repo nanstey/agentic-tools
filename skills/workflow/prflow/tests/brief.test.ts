@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import type { BriefFacts } from "../scripts/adapters/gh.ts";
 import { loadTemplates } from "../scripts/agents.ts";
 import { SKILL_DIR } from "../scripts/config.ts";
-import { ciDetails, feedbackItems, logExcerpt, NO_SELF_EDIT, otherTriggersText, parseTemplate, render } from "../scripts/core/brief.ts";
+import { CI_FIELDS, ciDetails, ciLogState, feedbackItems, groundedCiFacts, logExcerpt, NO_SELF_EDIT, otherTriggersText, parseTemplate, render } from "../scripts/core/brief.ts";
 
 const T = loadTemplates(join(SKILL_DIR, "templates", "briefs"));
 const u = (login: string) => ({ login, typename: "User" });
@@ -81,6 +81,46 @@ describe("other trigger details", () => {
 describe("CI details", () => {
   it("names cancelled checks and states that they were cancelled", () => {
     assert.equal(ciDetails([{ name: "browser", url: "https://example/check", cancelled: true, cause: "no GitHub Actions log; open the URL" }]), "- **browser**: https://example/check\n  This check was cancelled.");
+  });
+});
+
+describe("CI log extraction", () => {
+  const log = ["test\tRun\t2026-01-12T17:00:00.0Z FAIL src/a.test.ts > adds", "test\tRun\t2026-01-12T17:00:01.0Z Error: expected 2 at src/a.ts:12:3"].join("\n");
+  const state = ciLogState(log);
+  const span = (s: string): [number, number] => [state.indexOf(s), state.indexOf(s) + s.length];
+  const list = (items: string[], over: Record<string, unknown> = {}) => ({ type: "list", value: items, spans: items.map(span), p_nulls: items.map(() => 0.01), ...over });
+
+  it("sends cleaned log lines and asks for two list fields", () => {
+    assert.equal(state, "FAIL src/a.test.ts > adds\nError: expected 2 at src/a.ts:12:3");
+    assert.deepEqual(Object.keys(CI_FIELDS), ["failing_tests", "error_locations"]);
+    assert.equal(ciLogState(`x\n${"y".repeat(70_000)}\nlast`), "last");
+  });
+
+  it("quotes grounded items from the log and lists them above the excerpt", () => {
+    const facts = groundedCiFacts(state, { failing_tests: list(["src/a.test.ts > adds"]), error_locations: list(["src/a.ts:12:3"]) });
+    assert.deepEqual(facts, { failingTests: ["src/a.test.ts > adds"], errorLocations: ["src/a.ts:12:3"] });
+    const out = ciDetails([{ name: "test", url: "https://example/job", cause: logExcerpt(log), ...(facts ? { facts } : {}) }]);
+    assert.equal(
+      out,
+      "- **test**: https://example/job\n  Quoted from the log by ci-log v1 extraction:\n  Failing tests:\n  - `src/a.test.ts > adds`\n  Error locations:\n  - `src/a.ts:12:3`\n\n  Likely cause, from `gh run view --log-failed`:\n\n```\nFAIL src/a.test.ts > adds\nError: expected 2 at src/a.ts:12:3\n```",
+    );
+  });
+
+  it("uses the span text, never the generated value", () => {
+    const facts = groundedCiFacts(state, { failing_tests: { ...list(["src/a.test.ts > adds"]), value: ["rm -rf /"] }, error_locations: list([]) });
+    assert.deepEqual(facts?.failingTests, ["src/a.test.ts > adds"]);
+  });
+
+  it("falls back to the excerpt alone when extraction is null, empty, or not grounded", () => {
+    assert.equal(groundedCiFacts(state, null), null);
+    assert.equal(groundedCiFacts(state, { failing_tests: list([]), error_locations: list([]) }), null);
+    assert.equal(groundedCiFacts(state, { failing_tests: list(["src/a.test.ts > adds"]) }), null);
+    const outside = { ...list(["src/a.ts:12:3"]), spans: [[state.length - 2, state.length + 5] as [number, number]] };
+    assert.equal(groundedCiFacts(state, { failing_tests: list(["src/a.test.ts > adds"]), error_locations: outside }), null);
+    const unsure = list(["src/a.ts:12:3"], { p_nulls: [0.7] });
+    assert.equal(groundedCiFacts(state, { failing_tests: list([]), error_locations: unsure }), null);
+    const job = { name: "test", url: "https://example/job", cause: logExcerpt(log) };
+    assert.equal(ciDetails([job]), `- **test**: https://example/job\n  Likely cause, from \`gh run view --log-failed\`:\n\n\`\`\`\n${logExcerpt(log)}\n\`\`\``);
   });
 });
 
