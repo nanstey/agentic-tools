@@ -115,7 +115,7 @@ describe("review-requested classifier", () => {
     const c = rq({ checks: [ok("build", true), run("slow", "IN_PROGRESS", null, null, false)] });
     assert.equal(c.kind, "review-requested");
     assert.equal(c.owner, "agent reviewer");
-    assert.match(c.nextAction, /you approve before posting/);
+    assert.match(c.nextAction, /`\/pr review` posts the review/);
   });
 
   it("waits while a required check runs", () => {

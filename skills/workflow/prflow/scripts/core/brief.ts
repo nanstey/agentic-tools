@@ -140,9 +140,3 @@ export function previousText(attempt: number, reason: string | null, lastMessage
 export function approvalsText(approvers: string[]): string {
   return approvers.length ? `\nAlready approved by ${approvers.join(", ")} with no changes requested, so this review is low priority. Still review it fully.\n` : "";
 }
-
-/** For a review of a newer head: the earlier draft to build on. */
-export function earlierDraftText(head8: string | null, path: string | null, account: string): string {
-  if (!head8 || !path) return "";
-  return `\n## Earlier draft\n\nprflow saved a draft for the earlier head \`${head8}\` at \`${path}\`, and \`${account}\` may have posted it. Review the full PR, but say for each earlier finding whether it is fixed, still open, or moot, and mark new findings as new.\n`;
-}

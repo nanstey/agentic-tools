@@ -89,9 +89,9 @@ const USAGE = `Usage: prflow <command> [options]
                  when failed, stale, or abandoned), reset its attempts and the
                  item's loop breaker count, and lift a pause it caused. The
                  next tick retries it while the PR still needs that work.
-  review list    List saved review drafts.
+  review list    List saved legacy review drafts (reviewers no longer save them).
   review show <draft-id>
-                 Print one saved draft and its GitHub-derived posted status.
+                 Print one saved legacy draft and its GitHub-derived posted status.
   import-legacy  Import the legacy automations' dispatched.txt files into the
                  ledger (idempotent; reads them only).
   config         Print the resolved accounts and where they came from.

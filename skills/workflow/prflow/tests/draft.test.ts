@@ -6,10 +6,17 @@ import { DRAFT_HEADER, DRAFT_HEADER_V1, draftId, parseDraft, parseDraftId } from
 import type { DraftMeta } from "../scripts/core/draft.ts";
 import type { PrSnapshot } from "../scripts/core/types.ts";
 import { draftWasPosted, listDrafts, renderDraftList, showDraft } from "../scripts/review-cmd.ts";
-import { draftPaths, writeMeta } from "../scripts/review.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { draftPaths, type DraftPaths } from "../scripts/review.ts";
 import { DRAFT, HEAD, ME } from "./fixtures.ts";
 import { withStore, withStoreAsync } from "../scripts/store.ts";
 import { tempStore } from "./state-helpers.ts";
+
+/** Legacy drafts: older reviewers saved `meta.json` beside `review.md`. */
+function writeMeta(paths: DraftPaths, meta: DraftMeta): void {
+  mkdirSync(paths.dir, { recursive: true });
+  writeFileSync(paths.meta, `${JSON.stringify(meta, null, 2)}\n`);
+}
 
 const ID = `Acme-x-5-${HEAD.slice(0, 8)}`;
 const META: DraftMeta = {
