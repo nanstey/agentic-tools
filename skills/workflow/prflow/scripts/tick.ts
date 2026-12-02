@@ -4,6 +4,7 @@
  * changed. Empty when nothing happened. Exit 1 on failure.
  */
 import type { BlockedFile } from "../../../../lib/blocked.ts";
+import type { Judge } from "../../../../lib/system-one.ts";
 import type { Config } from "./core/config.ts";
 import { renderEvent } from "./core/events.ts";
 import { backoffMs } from "./core/rails.ts";
@@ -16,6 +17,8 @@ import type { Dispatch, ItemRow, Store } from "./store.ts";
 export interface TickDeps extends Deps {
   /** Milliseconds since the epoch. */
   now(): number;
+  /** System One judge for the idle-session check; absent or answering `null` keeps the nudge ladder. */
+  judge?: Judge;
   /**
    * Commits in the worktree at `path` that are on no remote, `0` when HEAD is the
    * PR head (`prHeadSha`) or an ancestor of it, `null` when unknown.

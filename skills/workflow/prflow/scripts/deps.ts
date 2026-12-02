@@ -1,5 +1,6 @@
 import { defaultStateDir, run as runProcess, withoutTokens } from "../../../../lib/runtime.ts";
 import { blockedStatePath, clearBlocked, readBlocked } from "../../../../lib/blocked.ts";
+import { jevFromEnv } from "../../../../lib/system-one.ts";
 import type { CmdResult } from "../../../../lib/runtime.ts";
 import { assertReadOnly } from "./adapters/gh.ts";
 import { assertDeleteBranch, assertReviewFetch, assertReviewReset, deleteBranchArgs, reviewFetchArgs, reviewResetArgs } from "./adapters/git.ts";
@@ -87,6 +88,7 @@ export function realDeps(): RealDeps {
   return {
     whoami,
     now: () => Date.now(),
+    judge: jevFromEnv(),
     setChildTimeout(ms) {
       childTimeoutMs = ms;
     },

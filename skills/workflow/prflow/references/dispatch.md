@@ -83,8 +83,13 @@ no-self-edit note.
 launched|working:
   new activity                  -> working, lease renewed
   idle or gone, PR moved on     -> done (session-finished)
-  idle, work unfinished         -> nudged once (lease renewed)
-  idle again after the nudge    -> stale
+  idle, work unfinished         -> idle-session check, then nudged once
+                                   (lease renewed)
+  idle again after the nudge    -> idle-session check, then stale
+  idle-session check says the
+  agent waits on a person, is
+  blocked outside, or finished  -> needs-decision; stays open (lease renewed)
+                                   until the PR or the session changes
   session closed, unfinished    -> stale
   busy busyWaitMinutes after
   the brief                     -> stale (done if the PR moved on); the retry
@@ -124,6 +129,33 @@ Rules that hold throughout:
 - Caps, the loop breaker, pauses, and legacy dedupe apply through
   `beginDispatch`, as for the safe actions.
 
+## Idle-session check
+
+Before each ladder step (the nudge, and stale after the nudge) for `ci`,
+`comments`, and `behind`, prflow asks System One (Jev) one Choice question
+about the idle session's last message (`scripts/core/idle-check.ts`, version
+`idle-check v1`). State: `{ brief_kind, pr_unchanged_since_brief: true,
+last_message }`. Labels: `finished`, `needs_input`, `blocked_external`,
+`incomplete`.
+
+| Answer | Effect |
+| --- | --- |
+| `needs_input` or `blocked_external`, confidence ≥ 0.8 | `needs-decision` once with the label and the last message; no nudge, no stale, no retry |
+| `finished`, confidence ≥ 0.8 | `needs-decision` "agent reports done but the PR did not change"; same as above |
+| `incomplete`, lower confidence, no answer | The ladder as before |
+
+A parked dispatch stays open and its lease is renewed each tick. It settles as
+usual when the PR moves on. New session activity is judged again on the next
+idle. `prflow recover <id>` retries it by hand. Each judgment is a ledger row
+(`ref` `idle-check:<dispatch>:<attempt>:<activity>`, detail `idle-check v1:
+<label> <confidence>; <effect>`), so one idle state is judged once.
+
+The judge is `lib/system-one.ts`. With no `TYPESAFE_API_KEY`, with
+`AGENTIC_TOOLS_SYSTEM_ONE=0`, on an empty last message, or when the call fails,
+times out (3 s), or returns a malformed answer, nothing is recorded and the
+ladder runs as before. In dispatch dry run the check only adds one `dry-run`
+event with the label and what prflow would do. Reviewer dispatches skip it.
+
 ## Crash safety
 
 Each side effect is preceded by a committed row change and an event:
@@ -154,7 +186,7 @@ anything (`recovered`); otherwise the lease decides.
 | `session-stale` | Stale; detail has the reason and the last message |
 | `recovered` | An orphaned row adopted its session, or `prflow recover` reset a dispatch |
 | `action-failed` | Launch, message, or close failed; the dispatch is `failed` |
-| `needs-decision` | No worktree, several worktrees, or a launch Orca could not confirm reached Pi |
+| `needs-decision` | No worktree, several worktrees, a launch Orca could not confirm reached Pi, or the idle-session check found the agent waiting on a person, blocked outside, or reporting done with the PR unchanged |
 | `abandoned`, `paused` | `maxAttempts` reached |
 
 ## State
