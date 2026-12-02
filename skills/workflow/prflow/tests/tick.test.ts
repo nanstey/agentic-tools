@@ -91,6 +91,36 @@ describe("tick", () => {
     assert.equal(s.getMeta(META.failures), "0");
   });
 
+  it("uses a rate-limited search's last good results and stays on schedule", async () => {
+    const s = tempStore();
+    const w = world({ prs: { "Acme/x#1": BEHIND } });
+    assert.equal((await tick(fakeTickDeps(w), s, cfg(), { dryRun: true })).exitCode, 0);
+    w.searchError = "HTTP 403: You have exceeded a secondary rate limit";
+    w.clock = T0 + 15 * MIN;
+    const r = await tick(fakeTickDeps(w), s, cfg(), { dryRun: true });
+    assert.equal(r.exitCode, 0);
+    assert.equal(r.stderr, "");
+    assert.match(r.stdout, /## New events \(3\)\n- .* scan-partial prflow: octocat: gh search prs --author octocat: rate limited; using its last good results \(1 PRs\)/);
+    // The PR found only through the stale search is still current, not gone.
+    assert.deepEqual(s.currentItems(T0 + 15 * MIN).map((i) => i.key), ["Acme/x#1"]);
+    assert.equal(s.lastRun()?.ok, true);
+    assert.equal(s.getMeta(META.failures), "0");
+  });
+
+  it("fails a rate-limited tick with nothing cached without backing off", async () => {
+    const s = tempStore();
+    const w = world({ prs: { "Acme/x#1": BEHIND }, searchError: "HTTP 429: too many requests" });
+    const r = await tick(fakeTickDeps(w), s, cfg(), { dryRun: true });
+    assert.equal(r.exitCode, 1);
+    assert.match(r.stderr, /^prflow tick failed \(rate limited, no backoff\): scan incomplete:\nwarn: octocat: gh search prs .*HTTP 429/);
+    assert.equal(s.getMeta(META.failures), null);
+    assert.equal(s.getMeta(META.nextTickAt), null);
+    // The next scheduled tick scans again.
+    w.searchError = undefined;
+    w.clock = T0 + 10 * MIN;
+    assert.equal((await tick(fakeTickDeps(w), s, cfg(), { dryRun: true })).exitCode, 0);
+  });
+
   it("fails when the scan exceeds the poll budget", async () => {
     const s = tempStore();
     const w = world({ hang: true });

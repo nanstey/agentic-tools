@@ -76,8 +76,11 @@ you want the state and feed.
    the user and failures to wherever the user wants alerts. Pick an interval
    of 10 to 30 minutes unless the user says otherwise; each run makes three
    GitHub searches per account scope, one at a time, plus one call per PR.
-   A rate-limited search stops the run's remaining searches; the tick fails
-   and its backoff sets the next attempt.
+   Searches run `prflow.rails.searchGapSeconds` apart. A rate-limited search
+   retries after `Retry-After` or `searchRetrySeconds`; if it stays limited,
+   it and the run's remaining searches use their last good results and the
+   tick continues (`scan-partial` events). With no last good results the tick
+   fails without backoff, and the next scheduled run tries again.
 7. **Verify** with the scheduler's run history after the first scheduled run.
 
 Never schedule anything that merges, approves, or comments. Turn off either
