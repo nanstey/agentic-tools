@@ -55,7 +55,7 @@ import { projectFor, type Config } from "./core/config.ts";
 import { leaseExpired, leaseUntil, MINUTE_MS } from "./core/rails.ts";
 import type { Classification, Kind, PrSnapshot } from "../../../../lib/pr/types.ts";
 import { beginDispatch, finishDispatch, type TickContext } from "./dispatch.ts";
-import type { ScanResult } from "./scan.ts";
+import type { ScannedPr, ScanResult } from "./scan.ts";
 import type { Dispatch, Store } from "./store.ts";
 import type { Act, Monitor, TickDeps, TickOptions } from "./tick.ts";
 
@@ -257,7 +257,7 @@ async function failedJobs(c: Ctx, item: Classification, pr: PrSnapshot): Promise
   return jobs;
 }
 
-async function buildBrief(c: Ctx, item: Classification, pr: PrSnapshot, wt: OrcaWorktree, prior: Dispatch | null): Promise<string> {
+async function buildBrief(c: Ctx, item: Classification, pr: ScannedPr, wt: OrcaWorktree, prior: Dispatch | null): Promise<string> {
   const kind = item.kind as "ci" | "comments" | "behind";
   const r = await c.deps.gh(item.account, briefArgs(pr.repo, pr.number));
   if (!r.ok) throw new Error(`${item.key}: brief facts: ${r.stderr.trim()}`);
@@ -265,7 +265,7 @@ async function buildBrief(c: Ctx, item: Classification, pr: PrSnapshot, wt: Orca
   if (!facts) throw new Error(`${item.key}: brief facts: PR not found`);
   let details: string;
   if (kind === "comments") {
-    const items = feedbackItems(facts, pr.headCommittedDate, item.account);
+    const items = feedbackItems(facts, pr.headCommittedDate, item.account, pr.judgments);
     details = items.length ? items.join("\n\n") : "(prflow found no comment text; read the PR's conversation and review threads.)";
   } else if (kind === "ci") {
     const jobs = await failedJobs(c, item, pr);
@@ -365,7 +365,7 @@ export async function deliver(c: Ctx, d: Dispatch, wt: OrcaWorktree, target: Exc
 
 // ---- act ----
 
-async function dispatchItem(c: Ctx, item: Classification, pr: PrSnapshot): Promise<void> {
+async function dispatchItem(c: Ctx, item: Classification, pr: ScannedPr): Promise<void> {
   const { store, ctx } = c;
   const key = item.key;
   const kind = item.kind;

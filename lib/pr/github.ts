@@ -16,8 +16,8 @@ repository(owner:$o,name:$r){
     pageInfo{hasNextPage endCursor}
    }
   }}}}
-  comments(last:50,after:$commentsCursor){nodes{createdAt author{login __typename}} pageInfo{hasNextPage endCursor}}
-  reviews(last:50,after:$reviewsCursor){nodes{submittedAt state body commit{oid} author{login __typename}} pageInfo{hasNextPage endCursor}}
+  comments(last:50,after:$commentsCursor){nodes{id createdAt body author{login __typename}} pageInfo{hasNextPage endCursor}}
+  reviews(last:50,after:$reviewsCursor){nodes{id submittedAt state body commit{oid} author{login __typename}} pageInfo{hasNextPage endCursor}}
   reviewThreads(first:100,after:$threadsCursor){nodes{id isResolved comments(last:50){nodes{createdAt author{login __typename}}}} pageInfo{hasNextPage endCursor}}
   reviewRequests(first:50){nodes{requestedReviewer{__typename ... on User{login} ... on Team{slug}}}}
  }
@@ -39,8 +39,8 @@ interface RawPr {
   reviewDecision: string | null;
   commits: { nodes: { commit: { oid: string; committedDate: string; statusCheckRollup: { contexts: { nodes: RawContext[] } } | null } }[] };
   recentCommits: { nodes: { commit: { oid: string } }[] };
-  comments: { nodes: { createdAt: string; author: RawActor }[] };
-  reviews: { nodes: { submittedAt: string | null; state: string; body: string | null; commit: { oid: string } | null; author: RawActor }[] };
+  comments: { nodes: { id?: string; createdAt: string; body?: string | null; author: RawActor }[] };
+  reviews: { nodes: { id?: string; submittedAt: string | null; state: string; body: string | null; commit: { oid: string } | null; author: RawActor }[] };
   reviewThreads: { nodes: { id: string; isResolved: boolean; comments: { nodes: { createdAt: string; author: RawActor }[] } }[] };
   reviewRequests?: { nodes: { requestedReviewer: { __typename: string; login?: string; slug?: string } | null }[] };
 }
@@ -59,6 +59,7 @@ export function parsePr(json: string, repo: string, number: number, role: Role, 
   const commit = pr.commits.nodes.at(-1)?.commit;
   if (!commit) return null;
   const reviews: Review[] = pr.reviews.nodes.map((r) => ({
+    ...(r.id ? { id: r.id } : {}),
     at: r.submittedAt,
     state: r.state,
     body: r.body ?? "",
@@ -81,7 +82,7 @@ export function parsePr(json: string, repo: string, number: number, role: Role, 
     mergeStateStatus: pr.mergeStateStatus,
     reviewDecision: pr.reviewDecision,
     checks: (commit.statusCheckRollup?.contexts.nodes ?? []).map(check),
-    comments: pr.comments.nodes.map((c) => ({ at: c.createdAt, author: actor(c.author) })),
+    comments: pr.comments.nodes.map((c) => ({ at: c.createdAt, author: actor(c.author), ...(c.id ? { id: c.id } : {}), ...(typeof c.body === "string" ? { body: c.body } : {}) })),
     reviews,
     threads: pr.reviewThreads.nodes.map((t) => ({
       id: t.id,
