@@ -11,9 +11,8 @@ All state lives in one directory, `${XDG_STATE_HOME:-~/.local/state}/prflow/`
 | `paused` | Present while prflow is paused; holds the reason |
 | `events.jsonl` | Append-only event feed for the orchestration layer |
 | `watch-<name>.txt` | `prflow watch` state (unchanged from phase 1) |
-| `drafts/<owner>-<repo>-<n>/<head8>/` | One review draft: `review.md` (written by the reviewer) and `meta.json` (written by prflow); see `references/review.md` |
 
-Only prflow writes these files, except each `review.md`, which its reviewer session writes. Use `pause`, `resume`, `recover`, `review`, and `import-legacy`.
+Only prflow writes these files. Use `pause`, `resume`, `recover`, `review`, and `import-legacy`.
 
 prflow also reads `${XDG_STATE_HOME:-~/.local/state}/agentic-tools/blocked.json`, the Blocked records orca-task-status writes. prflow only removes the record of a card it just moved out of Blocked. A live unblock is a dispatch of kind `unblock` whose item is the branch PR key (`owner/repo#N`), or `<owner/repo>@<branch>` when the branch has no PR, and whose version is `blocked@<record set time>`.
 
@@ -42,7 +41,7 @@ events about prflow itself. Types: `dispatched`, `nudged`, `interrupted`, `recov
 `docs-committed`, `paused`, `resumed`, `rail-tripped`, `action-failed` (an
 action failed; its dispatch is `failed`), `needs-decision` (prflow will not act
 and asks the user), `dry-run` (the action prflow would take), and the review
-events `review-started` and `review-drafted`
+events `review-started` and `review-posted`
 (`references/review.md`), and `unblocked` (a Blocked worktree's conditions held
 and prflow moved its card out; detail: path, old and new state, reason, and the
 new comment), and `worktree-status` (prflow moved a development worktree's
@@ -107,11 +106,11 @@ All limits come from the config `prflow.rails` object; see `SKILL.md` for defaul
 2. Scan within the poll budget. Any scan error fails the tick: no state
    besides the failed run and the backoff is written, and the exit code is 1.
 3. Record items, watch open agent dispatches' and reviewers' Pi sessions
-   (`references/dispatch.md`, `references/review.md`), record saved reviewer
-   drafts and sync review statuses, then reconcile open dispatches: a `cleanup` is done when its
+   (`references/dispatch.md`, `references/review.md`), record reviews posted on GitHub
+   and sync review statuses, then reconcile open dispatches: a `cleanup` is done when its
    worktree is no longer listed; review worktrees remain until PR close/merge.
 4. **Act.** Run Pi dispatch (see `SKILL.md`, Pi Dispatch), then reviewers
-   (`SKILL.md`, Review Drafts).
+   (`SKILL.md`, Reviews).
 5. Print new events since the last successful tick, then the grouped report
    when its fingerprint changed (lease times are not part of it). A report
    that becomes empty prints `Nothing to report.` A PR whose checks are still

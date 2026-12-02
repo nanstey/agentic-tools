@@ -13,9 +13,9 @@ The Orca board has one column per workspace status. orca-task-status, prflow, an
 | blocked | Blocked (custom) | generated | `taskStatus.statuses.blocked` | Waits on other work, with a recorded unblock condition | orca-task-status `end --outcome blocked`; prflow moves it out once the conditions hold |
 | needs-attention | Needs Attention (custom) | generated | `taskStatus.statuses.needs-attention` | Needs the user's input, or a worker reported done and its PR is not ready yet | orca-task-status `end`; prflow unblock; the orchestrator when a worker reports done |
 | review-draft | Review Draft (custom) | generated | `prflow.review.statuses.draft` | A review worktree whose PR is still a draft | prflow status sync |
-| reviewing | Reviewing (custom) | generated | `prflow.review.statuses.reviewing` | A reviewer session is reviewing the current head, or the posted or drafted verdict is `comment` | prflow status sync; the reviewer session after saving a draft |
-| review-changes | Review Changes (custom) | generated | `prflow.review.statuses.changes` | The posted or drafted verdict is request-changes | prflow status sync; the reviewer session |
-| review-approved | Review Approved (custom) | generated | `prflow.review.statuses.approved` | The posted or drafted verdict is approve | prflow status sync; the reviewer session |
+| reviewing | Reviewing (custom) | generated | `prflow.review.statuses.reviewing` | A reviewer session is reviewing the current head, or the posted verdict is `comment` | prflow status sync |
+| review-changes | Review Changes (custom) | generated | `prflow.review.statuses.changes` | The posted verdict is request-changes | prflow status sync |
+| review-approved | Review Approved (custom) | generated | `prflow.review.statuses.approved` | The posted verdict is approve | prflow status sync |
 
 The `taskStatus` columns hold work worktrees. The `prflow.review` columns hold only prflow review worktrees (`prflow-review/` branches). prflow status sync overwrites manual moves of review worktrees on the next tick. Full rules: orca-task-status `SKILL.md` and prflow `references/review.md`.
 

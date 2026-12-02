@@ -29,7 +29,7 @@ Every `orca-ide` call passes `assertOrca`; anything else throws before it runs.
 | Interrupt | `orca-ide terminal send --terminal <term_…> --text <Escape> --json`, then `orca-ide terminal wait --terminal <term_…> --for tui-idle --timeout-ms 30000 --json` |
 | Review worktree (reviewers only) | `orca-ide worktree create --repo id:<repoId> --name prflow-review-<repo>-<n> --branch prflow-review/<repo>-<n> --pr <n> --no-parent --setup run --json` (`assertReviewWorktree`), without the caller's Orca identity (`detachedEnv`); `worktree set --worktree path:<review path> --no-parent --json` if Orca still nests it (`assertWorktreeUnparent`) |
 | Tick review status sync | `orca-ide worktree set --worktree path:<absolute review path> --workspace-status <id> --comment <single line> [--unread|--read] --json` (`assertWorktreeSet`) |
-| Reviewer draft status (reviewer only) | After saving a draft, one `orca-ide worktree set --worktree active --workspace-status <id> --comment "draft: <verdict>, <n> inline, not posted" --unread --json`; no other reviewer Orca writes |
+| Reviewer Orca writes | None. The reviewer's only GitHub write is the review `/pr review <pr_url>` posts |
 
 `orca-ide agent read` cannot read Pi terminal transcripts, so a session's state
 and last message come from `agent list` (`state`, `lastAssistantMessage`,
@@ -113,7 +113,7 @@ Rules that hold throughout:
   a lone busy Pi terminal is stopped with Escape, and messaged only once
   `terminal wait` shows its prompt. A briefed session in `unknown` state with
   no activity is left to the lease rather than the busy limit. Once the work
-  is settled (for a reviewer, a parseable draft is saved), a session in
+  is settled (for a reviewer, GitHub shows its review of the head), a session in
   `unknown` state closes the dispatch at once: `unknown` is not proof of work.
 - Only the session an earlier attempt of the same dispatch used is ever closed,
   and never while it is busy (including `unknown`): the retry waits

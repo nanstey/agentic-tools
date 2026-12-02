@@ -179,7 +179,7 @@ export function classifyReviewRequest(pr: PrSnapshot, me: string): Classificatio
     ...out,
     kind: "review-requested",
     status: low ? `low priority (already approved by ${approvers.join(", ")}); ${out.status}` : out.status,
-    nextAction: "launch reviewer session (draft only, you approve before posting)",
+    nextAction: "launch reviewer session (`/pr review` posts the review)",
     owner: "agent reviewer",
     ...(low ? { lowPriority: true } : {}),
   };

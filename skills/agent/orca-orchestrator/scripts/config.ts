@@ -12,15 +12,11 @@ import { configPaths, parseSharedConfig, toolSection } from "../../../../lib/con
 import { readOrNull, type Read } from "../../../../lib/runtime.ts";
 
 export interface Config {
-  review: {
-    /** Post every ready review draft each run with its draft verdict. Default false: report drafts only. */
-    autoPost: boolean;
-  };
   /** Repos (Orca display name, folder name, or `owner/repo`) the orchestrator never reports on or acts on. */
   ignore: string[];
 }
 
-export const defaultConfig = (): Config => ({ review: { autoPost: false }, ignore: [] });
+export const defaultConfig = (): Config => ({ ignore: [] });
 
 export function parseConfig(text: string, source: string): Config {
   const shared = parseSharedConfig(text, source);
@@ -33,13 +29,7 @@ export function parseConfig(text: string, source: string): Config {
       if (!Array.isArray(value) || !value.every((x) => typeof x === "string" && x.length > 0)) fail("ignore must be an array of non-empty strings");
       out.ignore = [...(value as string[])];
     } else if (key === "review") {
-      if (typeof value !== "object" || value === null || Array.isArray(value)) fail("review must be an object");
-      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-        if (k === "$comment") continue;
-        if (k !== "autoPost") fail(`review: unknown key "${k}"`);
-        if (typeof v !== "boolean") fail("review.autoPost must be a boolean");
-        out.review.autoPost = v as boolean;
-      }
+      // Removed: reviewer sessions post their own reviews. Accepted and ignored so older configs still load.
     } else fail(`unknown key "${key}"`);
   }
   return out;

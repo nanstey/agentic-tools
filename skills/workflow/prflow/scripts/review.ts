@@ -1,8 +1,9 @@
 /**
  * Review flow for `review-requested`: one persistent Orca worktree per PR,
- * with reviewer dispatches versioned per head. The reviewer writes a DRAFT under the
- * state directory and posts nothing; `/pr review` is the only way a draft
- * reaches GitHub.
+ * with reviewer dispatches versioned per head. The reviewer session runs
+ * `/pr review <url>`, so the `pr` skill reviews and publishes the review itself;
+ * prflow writes nothing to the PR. A head is reviewed once GitHub shows a
+ * submitted review by the reviewing account on it.
  *
  * Act (after the agent flow), per PR where the account is a requested
  * reviewer, not draft, required checks finished, head not yet reviewed:
@@ -12,32 +13,29 @@
  * 2. Create the review worktree (`orca-ide worktree create`, the only worktree
  *    prflow creates; run without the caller's Orca identity so it is top-level,
  *    and unparented if Orca still nests it) and set its Orca display name to the
- *    PR's head branch, record `meta.json` beside the draft, then launch Pi with
+ *    PR's head branch, then launch Pi with
  *    the review brief (`templates/briefs/review.md`) and set the worktree to
  *    `statuses.reviewing`. Row and event first.
  *
- * Monitor (before reconcile): the agent monitor with review rules. Done once a
- * parseable draft is saved (or the review is no longer requested) and the
- * session is idle or gone; one nudge when idle without a draft; stale when the
+ * Monitor (before reconcile): the agent monitor with review rules. Done once
+ * GitHub shows the account's review on the head (or the review is no longer
+ * requested) and the session is idle or gone; one nudge when idle without a
+ * review; stale when the
  * session closes, idles again, or the lease runs out; retried until
  * `maxAttempts`, then abandoned and the item paused.
  *
- * Reap (after monitor): emit `review-drafted`; keep the worktree while the PR
+ * Reap (after monitor): emit `review-posted`; keep the worktree while the PR
  * is open. Close only idle prflow-launched terminal sessions after the idle
  * threshold. Cleanup archives after PR close/merge only when clean, no session
  * is busy or open, and every Pi session is prflow-launched.
  *
  * Status sync (with monitor): each open PR's review worktree gets its board
- * status and comment, and its display name follows the PR's head branch. A
- * draft revision saved after the latest posted review and not posted yet wins
- * over that review (`scripts/revisions.ts`).
+ * status and comment from the review GitHub shows, and its display name
+ * follows the PR's head branch.
  *
  * Review dry run (`review.dryRun`, default true) makes the same reads and
  * announces the exact target and brief once per head as a `dry-run` event.
  */
-import { existsSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { readOrNull } from "../../../../lib/runtime.ts";
 import { briefArgs, parseBriefFacts } from "./adapters/gh.ts";
 import { safeBranch } from "./adapters/git.ts";
 import {
@@ -55,14 +53,12 @@ import {
 } from "./adapters/orca.ts";
 import { dryRunBlocked, dryRunSlot, once } from "./actions.ts";
 import { chooseTarget, deliver, ev, monitorOne, OrcaView, short, type Ctx, type Templates } from "./agents.ts";
-import { approvalsText, earlierDraftText, previousText, render, reviewProjectContextText } from "./core/brief.ts";
+import { approvalsText, previousText, render, reviewProjectContextText } from "./core/brief.ts";
 import { otherApprovals } from "./core/classify.ts";
 import { projectFor, type Config } from "./core/config.ts";
-import { coverageText, draftFolder, draftId, draftSummary, parseDraft, type Draft, type DraftMeta } from "./core/draft.ts";
 import { MINUTE_MS, OPEN_STATES } from "./core/rails.ts";
-import type { Classification, PrSnapshot } from "../../../../lib/pr/types.ts";
+import type { Classification, PrSnapshot, Review } from "../../../../lib/pr/types.ts";
 import { beginDispatch, finishDispatch } from "./dispatch.ts";
-import { draftRevision } from "./revisions.ts";
 import { fetchReviewPr, type ScanResult } from "./scan.ts";
 import type { Dispatch, Store } from "./store.ts";
 import type { Act, Annotate, Monitor, TickDeps, TickOptions } from "./tick.ts";
@@ -70,78 +66,6 @@ import type { Act, Annotate, Monitor, TickDeps, TickOptions } from "./tick.ts";
 export const REVIEW_KIND = "review-requested";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-
-// ---- drafts on disk ----
-
-export interface DraftPaths {
-  id: string;
-  dir: string;
-  file: string;
-  meta: string;
-}
-
-export function draftPaths(stateDir: string, repo: string, number: number, head8: string): DraftPaths {
-  const dir = join(stateDir, "drafts", draftFolder(repo, number), head8);
-  return { id: draftId(repo, number, head8), dir, file: join(dir, "review.md"), meta: join(dir, "meta.json") };
-}
-
-/** Paths of the draft a review dispatch is for. */
-export function pathsOf(stateDir: string, d: Pick<Dispatch, "item" | "version">): DraftPaths {
-  const [repo, n] = d.item.split("#");
-  return draftPaths(stateDir, repo ?? "", Number(n), d.version);
-}
-
-export interface LoadedDraft {
-  paths: DraftPaths;
-  text: string | null;
-  draft: Draft | null;
-  meta: DraftMeta | null;
-  /** Saved and parseable, so it can be shown and passed to `/pr review`. */
-  ok: boolean;
-}
-
-export function loadDraft(paths: DraftPaths): LoadedDraft {
-  const text = readOrNull(paths.file);
-  const draft = text === null ? null : parseDraft(text);
-  const rawMeta = readOrNull(paths.meta);
-  let meta: DraftMeta | null = null;
-  try {
-    meta = rawMeta === null ? null : (JSON.parse(rawMeta) as DraftMeta);
-  } catch {
-    meta = null;
-  }
-  return { paths, text, draft, meta, ok: draft !== null && draft.errors.length === 0 };
-}
-
-function writeAtomic(path: string, text: string): void {
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, text);
-  renameSync(tmp, path);
-}
-
-export function writeMeta(paths: DraftPaths, meta: DraftMeta): void {
-  mkdirSync(paths.dir, { recursive: true });
-  writeAtomic(paths.meta, `${JSON.stringify(meta, null, 2)}\n`);
-}
-
-/** The newest saved draft of the same PR for another head, for a delta review. */
-export function earlierDraft(paths: DraftPaths): { head8: string; file: string } | null {
-  const parent = join(paths.dir, "..");
-  let best: { head8: string; file: string; at: number } | null = null;
-  let names: string[] = [];
-  try {
-    names = readdirSync(parent);
-  } catch {
-    return null;
-  }
-  for (const h of names) {
-    const file = join(parent, h, "review.md");
-    if (!/^[0-9a-f]{8}$/.test(h) || file === paths.file || !existsSync(file)) continue;
-    const at = statSync(file).mtimeMs;
-    if (!best || at > best.at) best = { head8: h, file, at };
-  }
-  return best ? { head8: best.head8, file: best.file } : null;
-}
 
 // ---- flow ----
 
@@ -160,12 +84,11 @@ function describeStart(target: Exclude<ReturnType<typeof chooseTarget>, { do: "w
   return `git -C ${wt.path} fetch origin pull/${number}/head; git -C ${wt.path} reset --hard ${sha}; git -C ${wt.path} rev-parse HEAD; interrupt Pi session ${target.session.handle} in ${wt.path}, then restart it (${target.restart})`;
 }
 
-async function buildReviewBrief(c: Ctx, item: Classification, pr: PrSnapshot, slug: string, paths: DraftPaths, prior: Dispatch | null): Promise<string> {
+async function buildReviewBrief(c: Ctx, item: Classification, pr: PrSnapshot, slug: string, prior: Dispatch | null): Promise<string> {
   const r = await c.deps.gh(item.account, briefArgs(pr.repo, pr.number));
   if (!r.ok) throw new Error(`${item.key}: brief facts: ${r.stderr.trim()}`);
   const facts = parseBriefFacts(r.stdout);
   if (!facts) throw new Error(`${item.key}: brief facts: PR not found`);
-  const earlier = earlierDraft(paths);
   const attempt = prior ? prior.attempts + 1 : 1;
   return render(c.templates.review, {
     repo: pr.repo,
@@ -179,15 +102,9 @@ async function buildReviewBrief(c: Ctx, item: Classification, pr: PrSnapshot, sl
     account: item.account,
     worktree_name: reviewWorktreeName(slug),
     review_branch: reviewBranch(slug),
-    draft_path: paths.file,
-    draft_dir: paths.dir,
     approvals: approvalsText(otherApprovals(pr, item.account)),
     project_context: reviewProjectContextText(projectFor(c.cfg.dispatch, pr.repo)),
-    earlier: earlierDraftText(earlier?.head8 ?? null, earlier?.file ?? null, item.account),
     previous: previousText(attempt, prior?.detail ?? null, prior?.lastMessage ?? null),
-    status_changes: c.cfg.review.statuses.changes,
-    status_approved: c.cfg.review.statuses.approved,
-    status_reviewing: c.cfg.review.statuses.reviewing,
   });
 }
 
@@ -203,7 +120,7 @@ function fail(c: Ctx, d: Dispatch, why: string): void {
 }
 
 /** Create the worktree if needed, then launch (or message) the reviewer. The row is `planned`. */
-async function startReviewer(c: ReviewCtx, d: Dispatch, item: Classification, pr: PrSnapshot, wt: OrcaWorktree | null, repoId: string | null, slug: string, target: Exclude<ReturnType<typeof chooseTarget>, { do: "wait" }>, brief: string, paths: DraftPaths): Promise<void> {
+async function startReviewer(c: ReviewCtx, d: Dispatch, item: Classification, pr: PrSnapshot, wt: OrcaWorktree | null, repoId: string | null, slug: string, target: Exclude<ReturnType<typeof chooseTarget>, { do: "wait" }>, brief: string): Promise<void> {
   if (!wt) {
     if (!repoId) return fail(c, d, "no Orca repo id for the review worktree");
     let r;
@@ -247,7 +164,7 @@ async function startReviewer(c: ReviewCtx, d: Dispatch, item: Classification, pr
   await deliver(c, d, wt, target, brief);
   const after = c.store.dispatch(d.id);
   if (after && after.state === "launched" && after.sessionHandle) {
-    c.store.appendEvent(c.deps.now(), { ...ev(after), type: "review-started", sessionHandle: after.sessionHandle, detail: `reviewer ${after.sessionHandle} in ${wt.path} (Orca worktree ${reviewWorktreeName(slug)}); draft ${paths.id} goes to ${paths.file}${item.lowPriority ? "; low priority" : ""}` });
+    c.store.appendEvent(c.deps.now(), { ...ev(after), type: "review-started", sessionHandle: after.sessionHandle, detail: `reviewer ${after.sessionHandle} in ${wt.path} (Orca worktree ${reviewWorktreeName(slug)}), posts with /pr review${item.lowPriority ? "; low priority" : ""}` });
     // Status sync ran before this worktree existed (or before this head started); show it as reviewing now, not next tick.
     await markReviewing(c, wt, d.item, d.version);
   }
@@ -351,7 +268,6 @@ async function dispatchReview(c: ReviewCtx, item: Classification, pr: PrSnapshot
   }
 
   const slug = reviewSlug(pr.repo, pr.number, version);
-  const paths = draftPaths(store.dir, pr.repo, pr.number, version);
   const wt = findReviewWorktree(await c.view.worktrees(), pr.repo, pr.number, slug);
   let repoId: string | null = null;
   if (!wt) {
@@ -381,7 +297,7 @@ async function dispatchReview(c: ReviewCtx, item: Classification, pr: PrSnapshot
     target = { do: "message", session: target.close, restart: null };
   if (wt && target.do === "message" && !target.restart) {
     const reusable = target.session;
-    const used = store.dispatchesOfKind(REVIEW_KIND, ["done"]).filter((x) => x.sessionHandle === reusable.handle && store.hasLedgerRef(`prflow-launched:${reusable.handle}`) && (() => { const saved = loadDraft(pathsOf(store.dir, x)); return saved.ok && !!saved.draft; })()).length;
+    const used = store.dispatchesOfKind(REVIEW_KIND, ["done"]).filter((x) => x.sessionHandle === reusable.handle && store.hasLedgerRef(`prflow-launched:${reusable.handle}`)).length;
     if (used >= c.cfg.review.sessionReviews && reusable.kind === "terminal") target = { do: "launch", close: reusable };
   }
   const waitLease = (since: number) => since + busyWaitMs + ctx.rails.leaseMinutes * MINUTE_MS;
@@ -393,9 +309,7 @@ async function dispatchReview(c: ReviewCtx, item: Classification, pr: PrSnapshot
     const resumeRef = `review-resumed:${mine.id}:${mine.waitSince ?? "initial"}`;
     if (store.addLedger({ at: ctx.now, item: mine.item, version: mine.version, kind: mine.kind, outcome: "resumed", detail: plan, source: "prflow", ref: resumeRef }))
       store.appendEvent(ctx.now, { ...ev(mine), type: "dispatched", detail: `${plan} (was waiting)` });
-    // A crash may have come between the row and meta.json; write it before any side effect.
-    writeMeta(paths, metaOf(paths, item, pr, mine.id, ctx.now));
-    await startReviewer(c, mine, item, pr, wt, repoId, slug, target, mine.brief ?? (await buildReviewBrief(c, item, pr, slug, paths, null)), paths);
+    await startReviewer(c, mine, item, pr, wt, repoId, slug, target, mine.brief ?? (await buildReviewBrief(c, item, pr, slug, null)));
     return;
   }
 
@@ -404,18 +318,18 @@ async function dispatchReview(c: ReviewCtx, item: Classification, pr: PrSnapshot
     const dref = `dry-run:review:${key}:${version}`;
     if (!dryRunSlot(c, dref)) return;
     c.announced.n++;
-    const brief = await buildReviewBrief(c, item, pr, slug, paths, prior);
+    const brief = await buildReviewBrief(c, item, pr, slug, prior);
     once(store, ctx.now, dref, "dry-run", {
       type: "dry-run",
       item: key,
       version,
       kind,
-      detail: `would ${plan}; draft ${paths.id} to ${paths.file}${item.lowPriority ? "; low priority" : ""}; brief ${c.templates.review.id}:\n${brief.trimEnd()}`,
+      detail: `would ${plan}${item.lowPriority ? "; low priority" : ""}; brief ${c.templates.review.id}:\n${brief.trimEnd()}`,
     });
     return;
   }
 
-  const brief = await buildReviewBrief(c, item, pr, slug, paths, prior);
+  const brief = await buildReviewBrief(c, item, pr, slug, prior);
   const start = beginDispatch(store, ctx, {
     item: key,
     version,
@@ -429,50 +343,46 @@ async function dispatchReview(c: ReviewCtx, item: Classification, pr: PrSnapshot
     target.do === "wait" ? { worktree: wt?.id ?? null, brief, detail: plan, waitSince: ctx.now, leaseUntil: waitLease(ctx.now) } : { worktree: wt?.id ?? null, brief, detail: plan },
     ctx.now,
   );
-  writeMeta(paths, metaOf(paths, item, pr, d.id, ctx.now));
   if (target.do === "wait") return;
-  await startReviewer(c, d, item, pr, wt, repoId, slug, target, brief, paths);
+  await startReviewer(c, d, item, pr, wt, repoId, slug, target, brief);
 }
 
-function metaOf(paths: DraftPaths, item: Classification, pr: PrSnapshot, dispatchId: number, now: number): DraftMeta {
-  return { id: paths.id, item: item.key, repo: pr.repo, number: pr.number, url: pr.url, title: pr.title, headSha: pr.headSha, account: item.account, dispatchId, createdAt: new Date(now).toISOString() };
+/** The account's newest submitted review of the PR on the dispatched head, if GitHub shows one. */
+export function reviewOnHead(pr: PrSnapshot | undefined, head8: string): Review | null {
+  if (!pr) return null;
+  const mine = pr.reviews.filter((r) => r.author?.login.toLowerCase() === pr.account.toLowerCase() && r.at !== null && r.state !== "PENDING" && r.commitOid?.startsWith(head8));
+  return mine.sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""))[0] ?? null;
 }
 
-/** Why a reviewer dispatch is finished, or `null` while its draft is still due. */
-export function reviewFinished(d: Dispatch, item: Classification | undefined, draft: LoadedDraft): string | null {
-  if (draft.ok && draft.draft) return `draft saved (${draftSummary(draft.paths.id, draft.draft, draft.paths.file)})`;
+/** Why a reviewer dispatch is finished, or `null` while its review is still due. */
+export function reviewFinished(d: Dispatch, item: Classification | undefined, pr: PrSnapshot | undefined): string | null {
+  const posted = reviewOnHead(pr, d.version);
+  if (posted) return `review posted (${posted.state} at ${d.version})`;
   if (!item) return "the review is no longer requested (PR closed, merged, back to draft, or request removed)";
   if (item.kind === "waiting" && !/required checks pending/.test(item.status)) return `the review is no longer needed (${item.status.split(";")[0]})`;
   return null;
 }
 
-function nudgeText(c: Ctx, d: Dispatch, item: Classification | undefined, draft: LoadedDraft): string {
+function nudgeText(c: Ctx, d: Dispatch, item: Classification | undefined, pr: PrSnapshot | undefined): string {
   const [repo, number] = d.item.split("#");
-  const problem = draft.text === null ? "" : `: it does not parse (${draft.draft?.errors.join("; ") ?? "unreadable"})`;
   return render(c.templates["review-nudge"], {
     repo: repo ?? d.item,
     number: number ?? "",
     head_short: d.version,
     pr_url: item?.url ?? `https://github.com/${repo}/pull/${number}`,
-    draft_path: draft.paths.file,
-    draft_problem: problem,
+    account: pr?.account ?? item?.account ?? "",
   });
 }
 
-/** Emit `review-drafted` once when a parseable draft appears. */
-async function reap(c: ReviewCtx): Promise<void> {
+/** Emit `review-posted` once when GitHub shows the reviewer's review on a finished dispatch's head. */
+async function reap(c: ReviewCtx, prs: Map<string, PrSnapshot>): Promise<void> {
   const { store, deps, ctx } = c;
   for (const d of store.dispatchesOfKind(REVIEW_KIND, ["done"])) {
     if (store.hasLedgerRef(`review-reaped:${d.id}`)) continue;
-    const draft = loadDraft(pathsOf(store.dir, d));
-    if (draft.ok && draft.draft && store.addLedger({ at: ctx.now, item: d.item, version: d.version, kind: d.kind, outcome: "drafted", detail: draft.paths.id, dispatchId: d.id, source: "prflow", ref: `review-drafted:${d.id}` }))
-      store.appendEvent(ctx.now, { ...ev(d), type: "review-drafted", sessionHandle: d.sessionHandle, detail: draftSummary(draft.paths.id, draft.draft, draft.paths.file) });
-    // A posted draft rewritten afterwards is a new, unposted revision.
-    const rev = draft.ok && draft.draft && draft.text !== null ? draftRevision(store, draft.paths, draft.text) : null;
-    if (rev && draft.draft && rev.rev > 1 && !rev.posted && store.addLedger({ at: ctx.now, item: d.item, version: d.version, kind: d.kind, outcome: "drafted", detail: `${draft.paths.id} r${rev.rev}`, dispatchId: d.id, source: "prflow", ref: `review-drafted:${d.id}:r${rev.rev}` }))
-      store.appendEvent(ctx.now, { ...ev(d), type: "review-drafted", sessionHandle: d.sessionHandle, detail: `revision r${rev.rev} (r${rev.rev - 1} posted): ${draftSummary(draft.paths.id, draft.draft, draft.paths.file)}` });
+    const posted = reviewOnHead(prs.get(d.item.toLowerCase()), d.version);
+    if (posted && store.addLedger({ at: ctx.now, item: d.item, version: d.version, kind: d.kind, outcome: "posted", detail: `${posted.state} at ${d.version}`, dispatchId: d.id, source: "prflow", ref: `review-posted:${d.id}` }))
+      store.appendEvent(ctx.now, { ...ev(d), type: "review-posted", sessionHandle: d.sessionHandle, detail: `${posted.state} review by ${posted.author?.login ?? "?"} at ${d.version}` });
     // The PR's review worktree persists until the PR closes or merges.
-
   }
   const completed = store.dispatchesOfKind(REVIEW_KIND, ["done", "failed", "stale", "abandoned"]);
   for (const wt of await c.view.worktrees()) {
@@ -520,8 +430,10 @@ async function nameWorktree(c: Ctx, wt: OrcaWorktree, name: string, item: string
     c.store.appendEvent(c.ctx.now, { type: "action-failed", item, version, kind: REVIEW_KIND, detail });
 }
 
+const reviewerPrs = (result: ScanResult) => new Map(result.prs.filter((p) => p.role === "reviewer").map((p) => [`${p.repo}#${p.number}`.toLowerCase(), p]));
+
 async function syncStatuses(c: ReviewCtx, result: ScanResult, items: Classification[]): Promise<void> {
-  const prs = new Map(result.prs.filter((p) => p.role === "reviewer").map((p) => [`${p.repo}#${p.number}`.toLowerCase(), p]));
+  const prs = reviewerPrs(result);
   const classifications = new Map(items.filter((i) => i.role === "reviewer").map((i) => [i.key.toLowerCase(), i]));
   for (const wt of await c.view.worktrees()) {
     if (!isReviewBranch(wt.branch)) continue;
@@ -548,37 +460,23 @@ async function syncStatuses(c: ReviewCtx, result: ScanResult, items: Classificat
       else await nameWorktree(c, wt, pr.branch, key, h8);
     }
     const dispatch = c.store.findDispatch(`${pr.repo}#${pr.number}`, h8, REVIEW_KIND);
-    const loaded = loadDraft(draftPaths(c.store.dir, pr.repo, pr.number, h8));
     const own = pr.reviews.filter((r) => r.author?.login.toLowerCase() === pr.account.toLowerCase() && r.at !== null && r.state !== "PENDING" && r.commitOid === pr.headSha).sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
     const posted = own[0];
-    const ownOnHead = own.length;
-    // A saved draft revision that is not posted and is newer than the latest posted review wins; once posted, the review wins.
-    const rev = loaded.ok && loaded.text !== null ? draftRevision(c.store, loaded.paths, loaded.text) : null;
-    const draftWins = !!rev && !rev.posted && (!posted || Date.parse(posted.at ?? "") < rev.mtime);
     let status: string, comment: string;
     let unread: "--unread" | "--read" | undefined;
     let desiredUnread: boolean | undefined;
-    const postedRef = `review-status-posted:${wt.id}:${h8}${ownOnHead > 1 ? `:${posted?.at}` : ""}`;
-    const draftRef = `review-status-draft:${wt.id}:${h8}${rev && rev.rev > 1 ? `:r${rev.rev}` : ""}`;
+    const postedRef = `review-status-posted:${wt.id}:${h8}${own.length > 1 ? `:${posted?.at}` : ""}`;
     if (pr.isDraft) { status = c.cfg.review.statuses.draft; comment = "PR in draft"; }
-    else if (!posted && !loaded.ok) {
+    else if (!posted) {
       status = c.cfg.review.statuses.reviewing;
       comment = dispatch && OPEN_STATES.includes(dispatch.state as typeof OPEN_STATES[number]) ? `reviewing ${h8}` : item?.status.includes("required checks pending") ? `checks running on ${h8}` : `queued ${h8}`;
-    } else if (posted && !draftWins) {
+    } else {
       const mapping = posted.state === "APPROVED" ? [c.cfg.review.statuses.approved, "approved"] : posted.state === "CHANGES_REQUESTED" ? [c.cfg.review.statuses.changes, "changes requested"] : [c.cfg.review.statuses.reviewing, "commented"];
       status = mapping[0] as string; comment = `${mapping[1]} at ${h8}`;
       desiredUnread = false;
       if (!c.store.hasLedgerRef(postedRef) && wt.isUnread !== false) unread = "--read";
-    } else {
-      const verdict = loaded.draft?.verdict ?? "comment";
-      status = verdict === "approve" ? c.cfg.review.statuses.approved : verdict === "request-changes" ? c.cfg.review.statuses.changes : c.cfg.review.statuses.reviewing;
-      const incomplete = loaded.draft?.coverage === "incomplete" ? ", incomplete" : "";
-      comment = rev && rev.rev > 1 ? `draft r${rev.rev}: ${verdict}${incomplete}, not posted` : `draft: ${verdict}${incomplete}, ${loaded.draft?.comments.length ?? 0} inline, not posted`;
-      desiredUnread = true;
-      if (!c.store.hasLedgerRef(draftRef) && wt.isUnread !== true) unread = "--unread";
     }
     if (desiredUnread === false && !c.store.hasLedgerRef(postedRef) && wt.isUnread === false) c.store.addLedger({ at: c.ctx.now, item: key, version: h8, kind: REVIEW_KIND, outcome: "posted-status-seen", detail: comment, source: "prflow", ref: postedRef });
-    if (desiredUnread === true && !c.store.hasLedgerRef(draftRef) && wt.isUnread === true) c.store.addLedger({ at: c.ctx.now, item: key, version: h8, kind: REVIEW_KIND, outcome: "draft-status-seen", detail: comment, source: "prflow", ref: draftRef });
     if (wt.workspaceStatus === status && wt.comment === comment && unread === undefined) continue;
     const ref = `review-status:${wt.id}:${h8}`;
     const writeKey = `${wt.id}:${status}:${comment}`;
@@ -590,7 +488,6 @@ async function syncStatuses(c: ReviewCtx, result: ScanResult, items: Classificat
       continue;
     }
     if (desiredUnread === false && !c.store.hasLedgerRef(postedRef)) c.store.addLedger({ at: c.ctx.now, item: key, version: h8, kind: REVIEW_KIND, outcome: "posted-status-seen", detail: comment, source: "prflow", ref: postedRef });
-    if (desiredUnread === true && !c.store.hasLedgerRef(draftRef)) c.store.addLedger({ at: c.ctx.now, item: key, version: h8, kind: REVIEW_KIND, outcome: "draft-status-seen", detail: comment, source: "prflow", ref: draftRef });
   }
 }
 
@@ -606,17 +503,18 @@ export function makeReviewFlow(deps: TickDeps, store: Store, cfg: Config, templa
       announced.n = 0;
       const c = ctxOf(ctx, opts);
       const byKey = reviewItems(items);
+      const prs = reviewerPrs(_result);
       for (const d of store.dispatchesOfKind(REVIEW_KIND, OPEN_STATES)) {
         const item = byKey.get(d.item.toLowerCase());
-        const draft = loadDraft(pathsOf(store.dir, d));
-        await monitorOne(c, d, { moved: reviewFinished(d, item, draft), nudge: () => nudgeText(c, d, item, draft), busyLimit: false });
+        const pr = prs.get(d.item.toLowerCase());
+        await monitorOne(c, d, { moved: reviewFinished(d, item, pr), nudge: () => nudgeText(c, d, item, pr), busyLimit: false });
       }
-      await reap(c);
+      await reap(c, prs);
       await syncStatuses(c, _result, items);
     },
     async act(ctx, result, items, opts) {
       const c = ctxOf(ctx, opts);
-      const prs = new Map(result.prs.filter((p) => p.role === "reviewer").map((p) => [`${p.repo}#${p.number}`.toLowerCase(), p]));
+      const prs = reviewerPrs(result);
       // Normal requests first, then ones another reviewer already approved.
       const todo = items.filter((i) => i.role === "reviewer" && i.kind === REVIEW_KIND).sort((a, b) => Number(a.lowPriority ?? false) - Number(b.lowPriority ?? false));
       for (const item of todo) {
@@ -629,20 +527,8 @@ export function makeReviewFlow(deps: TickDeps, store: Store, cfg: Config, templa
         if (i.role !== "reviewer" || i.kind !== REVIEW_KIND) return i;
         const d = store.findDispatch(i.key, head8(i), REVIEW_KIND);
         if (!d || d.state !== "done") return i;
-        const draft = loadDraft(pathsOf(store.dir, d));
-        if (!draft.ok || !draft.draft) return { ...i, owner: "you", nextAction: `reviewer #${d.id} finished without a usable draft at ${draft.paths.file}; review by hand` };
-        const n = draft.draft.comments.length;
-        if (draft.draft.coverage === "incomplete")
-          return {
-            ...i,
-            owner: "you",
-            nextAction: `review draft ${coverageText(draft.draft)}: not a full review, so it cannot approve or request changes (verdict suggestion ${draft.draft.verdict}, ${n} inline comment${n === 1 ? "" : "s"}): \`prflow review show ${draft.paths.id}\`; rerun the reviewer or review by hand`,
-          };
-        return {
-          ...i,
-          owner: "you",
-          nextAction: `review draft ready (verdict suggestion ${draft.draft.verdict}, review ${coverageText(draft.draft)}, ${n} inline comment${n === 1 ? "" : "s"}): \`prflow review show ${draft.paths.id}\`; publish with \`/pr review <pr_url>\` using this saved draft as the matching packet`,
-        };
+        // The reviewer finished, but the item is still a review request: GitHub shows no review by the account on this head.
+        return { ...i, owner: "you", nextAction: `reviewer #${d.id} finished but GitHub shows no review by ${i.account} on ${head8(i)}; review by hand or \`prflow recover ${d.id}\`` };
       });
     },
   };

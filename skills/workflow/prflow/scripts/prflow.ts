@@ -6,18 +6,14 @@ import { parseArgs } from "node:util";
 import { readOrNull } from "../../../../lib/runtime.ts";
 import { summarizeChecks, version } from "./core/classify.ts";
 import { renderPlanJson, renderReport, sortItems } from "./core/report.ts";
-import { accountFor } from "./core/config.ts";
 import type { ScannedPr } from "./scan.ts";
-import { parsePr, prArgs } from "./adapters/gh.ts";
-import { realDeps, type RealDeps } from "./deps.ts";
-import type { DraftMeta } from "./core/draft.ts";
+import { realDeps } from "./deps.ts";
 import { makeReviewFlow } from "./review.ts";
-import { listDrafts, renderDraftList, showDraft } from "./review-cmd.ts";
 import { plan, scan, type ScanResult } from "./scan.ts";
 import { decideWatch, fingerprint } from "./core/watch.ts";
 import { withDeliveries } from "./delivery.ts";
 import { importLegacy, pause, recover, renderStatus, resume, status, type LegacyFile } from "./commands.ts";
-import { defaultStateDir, Store, withStore as withStoreIn, withStoreAsync as withStoreAsyncIn } from "./store.ts";
+import { defaultStateDir, Store, withStore as withStoreIn } from "./store.ts";
 import { tick } from "./tick.ts";
 import { makeAct, makeVerify } from "./actions.ts";
 import { makeUnblock } from "./unblock.ts";
@@ -89,9 +85,6 @@ const USAGE = `Usage: prflow <command> [options]
                  when failed, stale, or abandoned), reset its attempts and the
                  item's loop breaker count, and lift a pause it caused. The
                  next tick retries it while the PR still needs that work.
-  review list    List saved review drafts.
-  review show <draft-id>
-                 Print one saved draft and its GitHub-derived posted status.
   import-legacy  Import the legacy automations' dispatched.txt files into the
                  ledger (idempotent; reads them only).
   config         Print the resolved accounts and where they came from.
@@ -158,21 +151,10 @@ async function watch(statePath: string, runScan: () => Promise<ScanResult>): Pro
   }
 }
 
-const COMMANDS = ["scan", "plan", "watch", "tick", "status", "pause", "resume", "recover", "review", "import-legacy", "config"];
-const readDraftPr = (deps: RealDeps) => async (meta: DraftMeta) => {
-  const r = await deps.gh(meta.account, prArgs(meta.repo, meta.number));
-  if (!r.ok) throw new Error(`cannot read ${meta.item}: ${r.stderr.trim()}`);
-  const pr = parsePr(r.stdout, meta.repo, meta.number, "reviewer", meta.account);
-  if (!pr) throw new Error(`cannot read ${meta.item}: PR not found`);
-  return pr;
-};
+const COMMANDS = ["scan", "plan", "watch", "tick", "status", "pause", "resume", "recover", "import-legacy", "config"];
 const ITEM_KEY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+$/;
 
 async function main(argv: string[]): Promise<number> {
-  if (argv[0] === "review" && argv[1] === "post") {
-    console.error("unknown command: prflow review post");
-    return 2;
-  }
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -208,20 +190,6 @@ async function main(argv: string[]): Promise<number> {
   if (values.item !== undefined && values.all) throw new Error("use --item or --all, not both");
   const stateDir = values["state-dir"] ?? defaultStateDir();
   const withStore = <T>(fn: (store: Store) => T): T => withStoreIn(stateDir, fn);
-  const withStoreAsync = <T>(fn: (store: Store) => Promise<T>): Promise<T> => withStoreAsyncIn(stateDir, fn);
-  /**
-   * Expected draft account per repo from the shared config. Without a readable
-   * config, drafts are listed without the account check, and a warning says so.
-   */
-  const draftAccounts = async (deps: RealDeps): Promise<((repo: string) => string | null) | undefined> => {
-    try {
-      const loaded = await loadConfig({ config: values.config ?? (process.env.AGENTIC_TOOLS_CONFIG || undefined), user: values.user, owners: values.owner, repos: values.repo }, deps.whoami);
-      return (repo) => accountFor(loaded.config, repo)?.login ?? null;
-    } catch (e) {
-      console.error(`prflow: config unavailable, draft accounts not checked: ${e instanceof Error ? e.message : String(e)}`);
-      return undefined;
-    }
-  };
   if (cmd === "status") {
     const s = withStore((store) => status(store, Date.now()));
     if (!values.sessions) {
@@ -250,24 +218,6 @@ async function main(argv: string[]): Promise<number> {
     const reason = values.reason ?? "paused by prflow pause";
     console.log(withStore((store) => (cmd === "pause" ? pause(store, Date.now(), target, reason) : resume(store, Date.now(), target))));
     return 0;
-  }
-  if (cmd === "review") {
-    const sub = positionals[1] ?? "";
-    const id = positionals[2] ?? "";
-    if (sub === "list" && positionals.length === 2) {
-      const deps = realDeps();
-      const expected = await draftAccounts(deps);
-      const rows = await withStoreAsync((store) => listDrafts(store, readDraftPr(deps), expected));
-      console.log(format === "json" ? JSON.stringify(rows, null, 2) : renderDraftList(rows));
-      return 0;
-    }
-    if (sub === "show" && positionals.length === 3) {
-      const deps = realDeps();
-      const expected = await draftAccounts(deps);
-      console.log(await withStoreAsync((store) => showDraft(store, id, readDraftPr(deps), expected)));
-      return 0;
-    }
-    throw new Error("unknown command: prflow review " + sub + "; usage: prflow review list | show <draft-id>");
   }
   if (cmd === "import-legacy") {
     const base = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state");

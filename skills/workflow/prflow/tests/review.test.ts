@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { makeAct, makeVerify } from "../scripts/actions.ts";
@@ -7,11 +7,10 @@ import { loadTemplates, makeAgentFlow } from "../scripts/agents.ts";
 import { importLegacy, pause, recover } from "../scripts/commands.ts";
 import { SKILL_DIR } from "../scripts/config.ts";
 import type { Config } from "../scripts/core/config.ts";
-import { draftPaths, makeReviewFlow } from "../scripts/review.ts";
-import { textHash } from "../scripts/revisions.ts";
+import { makeReviewFlow } from "../scripts/review.ts";
 import type { Store } from "../scripts/store.ts";
 import { tick, type TickDeps } from "../scripts/tick.ts";
-import { AFTER, alice, DRAFT, HEAD, ME, ok, prResponse, review, run, user } from "./fixtures.ts";
+import { AFTER, alice, HEAD, ME, ok, prResponse, review, run, user } from "./fixtures.ts";
 import { cfg, fakeTickDeps, MIN, T0, tempStore, world, type World } from "./state-helpers.ts";
 
 const TEMPLATES = loadTemplates(join(SKILL_DIR, "templates", "briefs"));
@@ -82,22 +81,19 @@ function orphan(w: World, wt: string, handle: string) {
   Object.assign(t, { orphaned: true, recordedPaneKey: `${String(t.tabId)}:${String(t.leafId)}`, tabId: pty, leafId: pty });
 }
 
-function saveDraft(s: Store, text = DRAFT, head8 = H8) {
-  const p = draftPaths(s.dir, "Acme/x", 5, head8);
-  mkdirSync(p.dir, { recursive: true });
-  writeFileSync(p.file, text);
-  return p;
+/** The reviewer's `/pr review` ran: GitHub shows its submitted review of `oid`, and the request is gone. */
+function post(w: World, state = "COMMENTED", oid = HEAD, head = HEAD) {
+  w.reviewPrs[KEY] = prResponse({ decision: "REVIEW_REQUIRED", requests: [], head, reviews: [review(user(ME), state, AFTER, "", oid)] });
 }
 
 describe("review dispatch: dry run", () => {
   it("is the default and announces the exact target and brief once, creating nothing", async () => {
     const { w, s } = setup();
     const out = (await runTick(w, s, { omitFlag: true })).stdout;
-    assert.match(out, new RegExp(`dry-run Acme/x#5 review-requested: would create top-level Orca worktree prflow-review-${SLUG} on branch prflow-review/${SLUG} \\(orca-ide worktree create --repo id:rid1 --name prflow-review-${SLUG} --branch prflow-review/${SLUG} --pr 5 --no-parent --setup run --json, without the caller's Orca identity\\) for Acme/x, name it feature, then fetch origin pull/5/head, reset --hard ${HEAD}, verify HEAD, and launch a fresh Pi reviewer there; set status reviewing, comment reviewing ${H8}; draft Acme-x-5-${H8} to ${s.dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/drafts/Acme-x-5/${H8}/review\\.md; brief review v5:\\n# Draft a review of Acme/x#5 at ${H8}`));
-    assert.match(out, /Run `\/pr review https:\/\/github\.com\/Acme\/widgets\/pull\/1 report`/);
-    assert.match(out, /Do not post anything to GitHub/);
-    assert.match(out, /orca-ide worktree set --worktree active --workspace-status <id> --comment/);
-    assert.match(out, /### src\/auth\.ts:12-14/);
+    assert.match(out, new RegExp(`dry-run Acme/x#5 review-requested: would create top-level Orca worktree prflow-review-${SLUG} on branch prflow-review/${SLUG} \\(orca-ide worktree create --repo id:rid1 --name prflow-review-${SLUG} --branch prflow-review/${SLUG} --pr 5 --no-parent --setup run --json, without the caller's Orca identity\\) for Acme/x, name it feature, then fetch origin pull/5/head, reset --hard ${HEAD}, verify HEAD, and launch a fresh Pi reviewer there; set status reviewing, comment reviewing ${H8}; brief review v6:\\n# Review Acme/x#5 at ${H8}`));
+    assert.match(out, /Run `\/pr review https:\/\/github\.com\/Acme\/widgets\/pull\/1` as `octocat`, with no mode argument/);
+    assert.doesNotMatch(out, /report`|draft/i);
+    assert.match(out, /No Orca writes are allowed/);
     assert.match(out, new RegExp(`reset --hard ${HEAD}`));
     assert.match(out, /Do not change your own workflow, skills, prompts, or agent configuration/);
     assert.deepEqual(w.effects, []);
@@ -143,19 +139,19 @@ describe("review dispatch: dry run", () => {
 });
 
 describe("review dispatch: live", () => {
-  it("writes the row, event, and meta before creating the worktree, then launches the reviewer there", async () => {
+  it("writes the row and event before creating the worktree, then launches the reviewer there", async () => {
     const { w, s } = setup();
     const base = fakeTickDeps(w);
     const seen: string[] = [];
     const deps: TickDeps = {
       ...base,
       async createReviewWorktree(repoId, slug, pr) {
-        seen.push(`${s.openDispatches()[0]?.state} ${events(s).at(-1)} meta=${existsSync(draftPaths(s.dir, "Acme/x", 5, H8).meta)}`);
+        seen.push(`${s.openDispatches()[0]?.state} ${events(s).at(-1)}`);
         return base.createReviewWorktree(repoId, slug, pr);
       },
     };
     const out = (await runTick(w, s, { live: true, deps })).stdout;
-    assert.match(seen[0] ?? "", /^planned dispatched #1: brief review v5: create top-level Orca worktree prflow-review-x-5 .*; set status reviewing, comment reviewing c0ffee11 meta=true$/);
+    assert.match(seen[0] ?? "", /^planned dispatched #1: brief review v6: create top-level Orca worktree prflow-review-x-5 .*; set status reviewing, comment reviewing c0ffee11$/);
     // The new worktree shows reviewing in the same tick, not Orca's default column until the next one.
     assert.deepEqual(w.effects, [`create-worktree ${SLUG}`, `link ${RPATH} 5`, `name ${RPATH} feature`, `review-fetch ${RPATH} 5`, `review-reset ${RPATH} ${HEAD}`, `launch ${RWT}`, `status ${RPATH} reviewing reviewing ${H8} `]);
     const d = s.dispatch(1);
@@ -164,14 +160,13 @@ describe("review dispatch: live", () => {
     assert.equal(d?.state, "launched");
     assert.equal(d?.worktree, RWT);
     assert.equal(d?.sessionHandle, "term_new1");
-    assert.match(w.sent[0] ?? "", new RegExp(`^launch ${RWT.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\| # Draft a review of Acme/x#5`));
-    const meta = JSON.parse(readFileSync(draftPaths(s.dir, "Acme/x", 5, H8).meta, "utf8"));
-    assert.deepEqual([meta.id, meta.item, meta.headSha, meta.account, meta.dispatchId], [`Acme-x-5-${H8}`, KEY, HEAD, ME, 1]);
-    assert.match(out, new RegExp(`review-started Acme/x#5 review-requested #1: reviewer term_new1 in ${RPATH} \\(Orca worktree prflow-review-${SLUG}\\); draft Acme-x-5-${H8} goes to `));
+    assert.match(w.sent[0] ?? "", new RegExp(`^launch ${RWT.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\| # Review Acme/x#5`));
+    assert.equal(existsSync(join(s.dir, "drafts")), false, "no draft or meta is written");
+    assert.match(out, new RegExp(`review-started Acme/x#5 review-requested #1: reviewer term_new1 in ${RPATH} \\(Orca worktree prflow-review-${SLUG}\\), posts with /pr review`));
     assert.match(out, /## In flight \(1\)\n- Acme\/x#5 review-requested #1 \| session term_new1 \| launched/);
   });
 
-  it("starts one reviewer per head: no second start for the same head, a new head waits, then starts with the earlier draft", async () => {
+  it("starts one reviewer per head: no second start for the same head, a new head waits, then starts once the first review is on GitHub", async () => {
     const { w, s } = setup();
     await runTick(w, s, { live: true });
     w.clock += 15 * MIN;
@@ -186,40 +181,39 @@ describe("review dispatch: live", () => {
     assert.equal(w.effects.filter((e) => e.startsWith("review-fetch ")).length, 1, "no fetch or reset while the previous reviewer is busy");
     assert.equal(w.effects.filter((e) => e.startsWith("review-reset ")).length, 1);
 
-    // The first reviewer saves its draft and goes idle.
-    session(w, RWT, "term_new1", "done", w.clock + MIN, "draft saved");
-    saveDraft(s);
+    // The first reviewer posts its review and goes idle.
+    session(w, RWT, "term_new1", "done", w.clock + MIN, "review posted");
+    w.reviewPrs[KEY] = REQ({ head: NEW_HEAD, reviews: [review(user(ME), "CHANGES_REQUESTED", AFTER, "", HEAD)] });
     w.clock += 15 * MIN;
     const out = (await runTick(w, s, { live: true })).stdout;
-    assert.match(out, /session-finished Acme\/x#5 review-requested #1: draft saved \(draft Acme-x-5-c0ffee11: verdict suggestion request-changes/);
+    assert.match(out, /session-finished Acme\/x#5 review-requested #1: review posted \(CHANGES_REQUESTED at c0ffee11\)/);
+    assert.match(out, /review-posted Acme\/x#5 review-requested #1: CHANGES_REQUESTED review by octocat at c0ffee11/);
     assert.equal(s.dispatch(1)?.state, "done");
     const second = s.findDispatch(KEY, "beefbeef", "review-requested");
     assert.equal(second?.state, "launched");
     assert.deepEqual(w.effects.slice(-4), [`review-fetch ${RPATH} 5`, `review-reset ${RPATH} ${NEW_HEAD}`, "send term_new1", `status ${RPATH} reviewing reviewing beefbeef `]);
-    assert.match(w.sent.at(-1) ?? "", new RegExp(`## Earlier draft\\n\\nprflow saved a draft for the earlier head \`${H8}\``));
   });
 
   it("closes a finished reviewer whose terminal Orca orphaned, then sends the moved head to the same session", async () => {
     const { w, s } = setup();
     await runTick(w, s, { live: true });
-    w.reviewPrs[KEY] = REQ({ head: NEW_HEAD });
     w.unpushed[RPATH] = 1;
-    session(w, RWT, "term_new1", "done", w.clock + MIN, "I saved the draft");
-    saveDraft(s);
+    session(w, RWT, "term_new1", "done", w.clock + MIN, "I posted the review");
+    w.reviewPrs[KEY] = REQ({ head: NEW_HEAD, reviews: [review(user(ME), "COMMENTED", AFTER, "", HEAD)] });
     orphan(w, RWT, "term_new1");
     w.clock += 15 * MIN;
     const out = (await runTick(w, s, { live: true })).stdout;
-    assert.match(out, /session-finished Acme\/x#5 review-requested #1: draft saved/);
+    assert.match(out, /session-finished Acme\/x#5 review-requested #1: review posted/);
     assert.equal(s.dispatch(1)?.state, "done");
     assert.equal(s.findDispatch(KEY, "beefbeef", "review-requested")?.state, "launched");
     assert.equal(w.effects.filter((e) => e.startsWith("launch ")).length, 1);
     assert.ok(w.effects.includes("send term_new1"), "the idle reviewer gets the new head");
   });
 
-  it("closes a reviewer with a saved draft even when Orca reports no agent state and its output keeps moving", async () => {
+  it("finishes a reviewer whose review is on GitHub even when Orca reports no agent state and its output keeps moving", async () => {
     const { w, s } = setup();
     await runTick(w, s, { live: true });
-    saveDraft(s);
+    post(w);
     w.agents = [];
     const t = (w.terminals[RWT] ?? [])[0] as { lastOutputAt: number | null };
     t.lastOutputAt = w.clock + MIN;
@@ -239,14 +233,13 @@ describe("review dispatch: live", () => {
     assert.ok(w.effects.includes("send term_user"));
   });
 
-  it("rotates only a prflow-launched session after sessionReviews saved drafts", async () => {
+  it("rotates only a prflow-launched session after sessionReviews posted reviews", async () => {
     const { w, s } = setup();
     const c = cfg();
     c.review.sessionReviews = 1;
     await runTick(w, s, { live: true, config: c });
-    session(w, RWT, "term_new1", "done", w.clock + MIN, "draft saved");
-    saveDraft(s);
-    w.reviewPrs[KEY] = REQ({ head: NEW_HEAD });
+    session(w, RWT, "term_new1", "done", w.clock + MIN, "review posted");
+    w.reviewPrs[KEY] = REQ({ head: NEW_HEAD, reviews: [review(user(ME), "COMMENTED", AFTER, "", HEAD)] });
     w.clock += 15 * MIN;
     await runTick(w, s, { live: true, config: c });
     assert.ok(w.effects.includes("close term_new1"));
@@ -412,13 +405,13 @@ describe("review dispatch: monitor and recovery", () => {
     assert.deepEqual(w.effects.slice(0, 6), [`create-worktree ${SLUG}`, `link ${RPATH} 5`, `name ${RPATH} feature`, `review-fetch ${RPATH} 5`, `review-reset ${RPATH} ${HEAD}`, `launch ${RWT}`]);
   });
 
-  it("nudges once when idle without a draft, then retries in the same worktree with a fresh session", async () => {
+  it("nudges once when idle without a posted review, then retries in the same worktree with a fresh session", async () => {
     const { w, s } = await launched();
     w.clock += 15 * MIN;
     session(w, RWT, "term_new1", "done", w.clock - MIN, "I stopped early");
     let out = (await runTick(w, s, { live: true })).stdout;
     assert.match(out, /nudged Acme\/x#5 review-requested #1: idle with review-requested unfinished/);
-    assert.match(w.sent.at(-1) ?? "", /^term_new1 \| prflow: review-requested on Acme\/x#5 \| prflow: the draft review of Acme\/x#5 at c0ffee11 .* is not saved yet\. prflow found no usable draft at `.*review\.md`\./);
+    assert.match(w.sent.at(-1) ?? "", /^term_new1 \| prflow: review-requested on Acme\/x#5 \| prflow: GitHub shows no review by `octocat` on Acme\/x#5 at c0ffee11 .* yet\.\n\nIf you are blocked.*running `\/pr review https:\/\/github\.com\/Acme\/widgets\/pull\/1` as `octocat`/s);
 
     w.clock += 15 * MIN;
     session(w, RWT, "term_new1", "done", w.clock - MIN, "still stopped");
@@ -431,15 +424,6 @@ describe("review dispatch: monitor and recovery", () => {
     assert.equal(w.effects.filter((e) => e === `launch ${RWT}`).length, 2);
     assert.equal(s.dispatch(1)?.attempts, 2);
     assert.match(w.sent.at(-1) ?? "", /## Previous attempt\n\nThis is attempt 2\. Attempt 1 ended: idle again after a nudge/);
-  });
-
-  it("nudges with the parse error when the draft is malformed", async () => {
-    const { w, s } = await launched();
-    saveDraft(s, "Verdict: maybe\n");
-    w.clock += 15 * MIN;
-    session(w, RWT, "term_new1", "done", w.clock - MIN);
-    await runTick(w, s, { live: true });
-    assert.match(w.sent.at(-1) ?? "", /it does not parse \(first line must be <!-- prflow review draft v2 -->; missing or unknown Verdict line/);
   });
 
   it("abandons after maxAttempts and pauses the item", async () => {
@@ -471,25 +455,6 @@ describe("review dispatch: monitor and recovery", () => {
     assert.ok(types(s).includes("rail-tripped"));
   });
 
-  it("rewrites meta.json when a crash came between the row and the meta, before creating anything", async () => {
-    const { w, s } = setup({ terminals: {} });
-    // A busy session in an existing review worktree keeps the dispatch planned.
-    w.worktrees.push({ id: RWT, path: RPATH, branch: `refs/heads/prflow-review/${SLUG}`, projectId: "github:Acme/x", linkedPR: 5 });
-    w.terminals[RWT] = [{ handle: "term_busy", worktreeId: RWT, tabId: "tb", leafId: "l", agentIdentity: "pi", lastOutputAt: T0 }];
-    w.agents = [{ orcaSessionId: "sb", kind: "terminal", agent: "pi", state: "working", worktreeId: RWT, paneKey: "tb:l", lastAssistantMessage: null, updatedAt: T0 }];
-    await runTick(w, s, { live: true });
-    assert.equal(s.dispatch(1)?.state, "planned");
-    const meta = draftPaths(s.dir, "Acme/x", 5, H8).meta;
-    rmSync(meta);
-    session(w, RWT, "term_busy", "done", w.clock);
-    w.clock += 15 * MIN;
-    const base = fakeTickDeps(w);
-    const seen: boolean[] = [];
-    await runTick(w, s, { live: true, deps: { ...base, async sendToAgent(h, sub, b) { seen.push(existsSync(meta)); return base.sendToAgent(h, sub, b); } } });
-    assert.deepEqual(seen, [true]);
-    assert.equal(JSON.parse(readFileSync(meta, "utf8")).dispatchId, 1);
-  });
-
   it("goes stale when the lease runs out with no activity", async () => {
     const { w, s } = await launched();
     w.clock += 46 * MIN;
@@ -510,40 +475,64 @@ describe("review dispatch: monitor and recovery", () => {
   });
 });
 
-describe("review dispatch: draft and reap", () => {
-  async function drafted(text = DRAFT) {
+describe("review dispatch: posted review and reap", () => {
+  async function reviewed(state = "CHANGES_REQUESTED") {
     const { w, s } = setup();
     await runTick(w, s, { live: true });
     w.clock += 15 * MIN;
-    session(w, RWT, "term_new1", "done", w.clock - MIN, "Draft written.");
-    saveDraft(s, text);
+    session(w, RWT, "term_new1", "done", w.clock - MIN, "Review posted.");
+    post(w, state);
     return { w, s };
   }
 
-  it("reports an incomplete draft as not a full review", async () => {
-    const { w, s } = await drafted(DRAFT.replace("Verdict: request-changes\nCoverage: complete", "Verdict: comment\nCoverage: incomplete (risk-review, refactor, security, bugs, candidate verifier: not dispatched)"));
+  it("records review-posted once and preserves the clean worktree while the PR is open", async () => {
+    const { w, s } = await reviewed();
     const out = (await runTick(w, s, { live: true })).stdout;
-    assert.match(out, /review-drafted Acme\/x#5 review-requested #1: draft Acme-x-5-c0ffee11: verdict suggestion comment, review INCOMPLETE \(risk-review, refactor, security, bugs, candidate verifier: not dispatched\), 2 inline comments/);
-    assert.match(out, /next: review draft INCOMPLETE \(.*\): not a full review, so it cannot approve or request changes .*rerun the reviewer or review by hand/);
-  });
-
-  it("records review-drafted and preserves the clean worktree while the PR is open", async () => {
-    const { w, s } = await drafted();
-    const out = (await runTick(w, s, { live: true })).stdout;
-    const id = `Acme-x-5-${H8}`;
-    assert.match(out, new RegExp(`review-drafted Acme/x#5 review-requested #1: draft ${id}: verdict suggestion request-changes, review complete, 2 inline comments, .*/drafts/Acme-x-5/${H8}/review\\.md`));
+    assert.match(out, /session-finished Acme\/x#5 review-requested #1: review posted \(CHANGES_REQUESTED at c0ffee11\)/);
+    assert.match(out, /review-posted Acme\/x#5 review-requested #1: CHANGES_REQUESTED review by octocat at c0ffee11/);
     assert.doesNotMatch(out, /archived Acme\/x#5/);
     assert.equal(w.effects.some((e) => e.startsWith("archive") || e.startsWith("delete-branch")), false);
-    assert.match(out, /publish with `\/pr review <pr_url>` using this saved draft as the matching packet/);
     w.clock += 15 * MIN;
-    assert.equal((await runTick(w, s, { live: true })).stdout, "");
+    assert.doesNotMatch((await runTick(w, s, { live: true })).stdout, /review-posted/);
     assert.equal(w.effects.some((e) => e.startsWith("archive")), false);
   });
 
-  it("never archives a worktree whose draft is missing", async () => {
+  it("does not finish on a review of another account or of an earlier head", async () => {
     const { w, s } = setup();
     await runTick(w, s, { live: true });
-    // The review request goes away; the session finished without a draft.
+    w.reviewPrs[KEY] = REQ({ reviews: [review(alice, "APPROVED", AFTER, "", HEAD), review(user(ME), "COMMENTED", AFTER, "", NEW_HEAD)] });
+    w.clock += 15 * MIN;
+    session(w, RWT, "term_new1", "done", w.clock - MIN, "stopped");
+    const out = (await runTick(w, s, { live: true })).stdout;
+    assert.equal(s.dispatch(1)?.state, "working", "not done");
+    assert.match(out, /nudged Acme\/x#5 review-requested #1/);
+  });
+
+  it("ignores a pending review of the head", async () => {
+    const { w, s } = setup();
+    await runTick(w, s, { live: true });
+    w.reviewPrs[KEY] = REQ({ reviews: [review(user(ME), "PENDING", AFTER, "", HEAD)] });
+    w.clock += 15 * MIN;
+    session(w, RWT, "term_new1", "done", w.clock - MIN, "stopped");
+    await runTick(w, s, { live: true });
+    assert.notEqual(s.dispatch(1)?.state, "done");
+  });
+
+  it("tells you when a reviewer finished with no review on GitHub and the request is still open", async () => {
+    const { w, s } = setup();
+    await runTick(w, s, { live: true });
+    // The review was posted on another head and the PR moved on; this head's dispatch is finished by then.
+    s.patchDispatch(1, {}, w.clock);
+    const d = s.dispatch(1)!;
+    s.transition(d.id, "done", w.clock);
+    const out = (await runTick(w, s, { live: true })).stdout;
+    assert.match(out, /next: reviewer #1 finished but GitHub shows no review by octocat on c0ffee11; review by hand or `prflow recover 1`/);
+  });
+
+  it("never archives a worktree whose review was never posted", async () => {
+    const { w, s } = setup();
+    await runTick(w, s, { live: true });
+    // The review request goes away; the session finished without posting.
     delete w.reviewPrs[KEY];
     w.clock += 15 * MIN;
     session(w, RWT, "term_new1", "done", w.clock - MIN);
@@ -555,7 +544,7 @@ describe("review dispatch: draft and reap", () => {
   });
 
   it("never archives a dirty review worktree or one with unpushed commits", async () => {
-    const { w, s } = await drafted();
+    const { w, s } = await reviewed();
     w.dirty[RPATH] = 2;
     let out = (await runTick(w, s, { live: true })).stdout;
     assert.doesNotMatch(out, /archived Acme\/x#5/);
@@ -568,7 +557,7 @@ describe("review dispatch: draft and reap", () => {
   });
 
   it("waits while any Pi session in the review worktree is busy", async () => {
-    const { w, s } = await drafted();
+    const { w, s } = await reviewed();
     (w.terminals[RWT] ??= []).push({ handle: "term_other", worktreeId: RWT, tabId: "tabX", leafId: "l", agentIdentity: "pi", lastOutputAt: w.clock });
     await runTick(w, s, { live: true });
     assert.equal(s.dispatch(1)?.state, "done");
@@ -576,14 +565,14 @@ describe("review dispatch: draft and reap", () => {
   });
 
   it("only announces the reap in review dry run", async () => {
-    const { w, s } = await drafted();
+    const { w, s } = await reviewed();
     const out = (await runTick(w, s)).stdout;
     assert.doesNotMatch(out, /would archive/);
     assert.equal(w.effects.some((e) => e.startsWith("archive")), false);
   });
 
   it("keeps the worktree and asks when archiving fails", async () => {
-    const { w, s } = await drafted();
+    const { w, s } = await reviewed();
     w.archiveFails[RPATH] = "busy";
     const out = (await runTick(w, s, { live: true })).stdout;
     assert.doesNotMatch(out, /could not archive/);
@@ -607,16 +596,7 @@ describe("review worktree status sync", () => {
     assert.equal(dryWorld.effects.some((e) => e.startsWith("status ")), false);
   });
 
-  it("marks saved drafts unread and submitted reviews read once per head", async () => {
-    const draftWorld = world({ reviewPrs: { [KEY]: REQ() }, worktrees: [MAIN, row("reviewing", `draft: request-changes, 2 inline, not posted`)] });
-    const draftStore = tempStore();
-    saveDraft(draftStore);
-    await runTick(draftWorld, draftStore, { live: true });
-    assert.ok(draftWorld.effects.includes(`status ${RPATH} review-changes draft: request-changes, 2 inline, not posted --unread`));
-    draftWorld.clock += 15 * MIN;
-    await runTick(draftWorld, draftStore, { live: true });
-    assert.equal(draftWorld.effects.filter((e) => e.endsWith("--unread")).length, 1);
-
+  it("marks submitted reviews read once per head", async () => {
     const posted = review(user(ME), "APPROVED", AFTER, "approved", HEAD);
     const postedWorld = world({ reviewPrs: { [KEY]: REQ({ reviews: [posted] }) }, worktrees: [MAIN, row("review-approved", `approved at ${H8}`, true)] });
     const postedStore = tempStore();
@@ -678,14 +658,6 @@ describe("review worktree status sync", () => {
     assert.equal(dryWorld.effects.some((e) => e.startsWith("link ")), false);
   });
 
-  it("shows an incomplete draft as incomplete in the status comment", async () => {
-    const draftWorld = world({ reviewPrs: { [KEY]: REQ() }, worktrees: [MAIN, row()] });
-    const draftStore = tempStore();
-    saveDraft(draftStore, DRAFT.replace("Verdict: request-changes\nCoverage: complete", "Verdict: comment\nCoverage: incomplete (bugs row: Agent refused)"));
-    await runTick(draftWorld, draftStore, { live: true });
-    assert.ok(draftWorld.effects.includes(`status ${RPATH} reviewing draft: comment, incomplete, 2 inline, not posted --unread`));
-  });
-
   it("follows a renamed head branch and reports a failed rename once", async () => {
     const { w, s } = setup({ worktrees: [MAIN, { ...row(), displayName: "old-branch" }] });
     w.orcaFails.name = "offline";
@@ -709,59 +681,14 @@ describe("review worktree status sync", () => {
   });
 });
 
-describe("review draft revisions", () => {
-  const APPROVE = DRAFT.replace("Verdict: request-changes", "Verdict: approve").replace("One blocking finding: F1 in src/a.ts.", "Fixed; approving.");
-  /** Legacy revision metadata read from before publication moved to the `pr` skill. */
-  function markPosted(s: Store, text: string, rev: number, event: string) {
-    const p = draftPaths(s.dir, "Acme/x", 5, H8);
-    mkdirSync(p.dir, { recursive: true });
-    writeFileSync(join(p.dir, "posted.json"), `${JSON.stringify({ revisions: [{ rev, hash: textHash(text), event, at: T0, comments: [] }] })}\n`);
-  }
-
-  it("a draft rewritten after its post is a new revision that wins status sync until it is posted", async () => {
-    const { w, s } = setup();
-    await runTick(w, s, { live: true });
-    w.clock += 15 * MIN;
-    session(w, RWT, "term_new1", "done", w.clock - MIN, "Draft written.");
-    saveDraft(s);
-    await runTick(w, s, { live: true });
-    assert.equal(s.dispatch(1)?.state, "done");
-
-    // Posted as COMMENT; GitHub shows it.
-    markPosted(s, DRAFT, 1, "COMMENT");
-    w.reviewPrs[KEY] = REQ({ requests: [], reviews: [review(user(ME), "COMMENTED", AFTER, "x", HEAD)] });
-    w.clock += 15 * MIN;
-    await runTick(w, s, { live: true });
-    assert.equal(w.effects.at(-1), `status ${RPATH} reviewing commented at ${H8} --read`);
-
-    // Noel tells the reviewer to approve; it rewrites the same file.
-    saveDraft(s, APPROVE);
-    w.clock += 15 * MIN;
-    const out = (await runTick(w, s, { live: true })).stdout;
-    assert.match(out, new RegExp(`review-drafted Acme/x#5 review-requested #1: revision r2 \\(r1 posted\\): draft Acme-x-5-${H8}: verdict suggestion approve`));
-    assert.equal(w.effects.at(-1), `status ${RPATH} review-approved draft r2: approve, not posted --unread`);
-    w.clock += 15 * MIN;
-    const before = w.effects.length;
-    assert.doesNotMatch((await runTick(w, s, { live: true })).stdout, /review-drafted/, "one event per revision");
-    assert.equal(w.effects.length, before, "the newer revision keeps its status; the older COMMENT does not win it back");
-
-    // Revision 2 is posted as APPROVE; the posted review wins again.
-    markPosted(s, APPROVE, 2, "APPROVE");
-    w.reviewPrs[KEY] = REQ({ requests: [], reviews: [review(user(ME), "COMMENTED", AFTER, "x", HEAD), review(user(ME), "APPROVED", "2026-01-10T14:00:00Z", "y", HEAD)] });
-    w.clock += 15 * MIN;
-    await runTick(w, s, { live: true });
-    assert.equal(w.effects.at(-1), `status ${RPATH} review-approved approved at ${H8} --read`);
-  });
-});
-
 describe("review idle session closing", () => {
   async function idleFixture() {
     const { w, s } = setup();
     const c = cfg();
     c.review.idleCloseHours = 1;
     await runTick(w, s, { live: true, config: c });
-    session(w, RWT, "term_new1", "done", w.clock + MIN, "draft saved");
-    saveDraft(s);
+    session(w, RWT, "term_new1", "done", w.clock + MIN, "review posted");
+    post(w);
     w.clock += 2 * 60 * MIN;
     return { w, s, c };
   }
@@ -797,7 +724,7 @@ describe("review idle session closing", () => {
     c.review.idleCloseHours = 1;
     await runTick(w, s, { live: true, config: c });
     (w.agents[0] as { updatedAt: number }).updatedAt = T0 + MIN;
-    saveDraft(s);
+    post(w);
     w.clock += 2 * 60 * MIN;
     await runTick(w, s, { live: true, config: c });
     assert.equal(s.dispatch(1)?.state, "done");
@@ -809,8 +736,8 @@ describe("review worktree archive-on-close", () => {
   async function closedReview(overrides: Partial<World> = {}) {
     const { w, s } = setup(overrides);
     await runTick(w, s, { live: true, config: cfg({}, true) });
-    session(w, RWT, "term_new1", "done", w.clock + MIN, "draft saved");
-    saveDraft(s);
+    session(w, RWT, "term_new1", "done", w.clock + MIN, "review posted");
+    post(w);
     w.clock += 15 * MIN;
     await runTick(w, s, { live: true, config: cfg({}, true) });
     w.reviewPrs[KEY] = REQ({ state: "CLOSED" });
@@ -864,7 +791,7 @@ describe("review worktree archive-on-close", () => {
 });
 
 describe("tick can never post a review", () => {
-  it("makes only read-only gh calls and no review write, even with every switch live and a draft saved", async () => {
+  it("makes only read-only gh calls and no review write, even with every switch live and a review posted", async () => {
     const { w, s } = setup();
     const base = fakeTickDeps(w);
     const used = new Set<string>();
@@ -887,7 +814,7 @@ describe("tick can never post a review", () => {
     await runTick(w, s, all);
     w.clock += 15 * MIN;
     session(w, RWT, "term_new1", "done", w.clock - MIN);
-    saveDraft(s);
+    post(w);
     await runTick(w, s, all);
     w.clock += 15 * MIN;
     await runTick(w, s, all);

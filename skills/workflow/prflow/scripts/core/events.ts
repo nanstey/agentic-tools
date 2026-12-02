@@ -22,8 +22,8 @@ export type EventType =
   | "dry-run"
   /** A reviewer session started in its own review worktree. */
   | "review-started"
-  /** A reviewer session saved its draft review (draft id, verdict suggestion, comment count, path). */
-  | "review-drafted"
+  /** GitHub shows a review by the reviewer's account on the dispatched head (state, head). */
+  | "review-posted"
   /** A Blocked worktree's unblock conditions held and prflow moved its card out. */
   | "unblocked"
   /** prflow moved a development worktree's board column to match its sessions and PR. */
