@@ -39,9 +39,24 @@ export function scopes(a: Account): string[][] {
   return out;
 }
 
-async function search(deps: Deps, login: string, args: string[], errors: string[]): Promise<SearchHit[]> {
+/** gh stderr for a GitHub rate limit (primary or secondary). */
+export const RATE_LIMITED = /rate limit/i;
+
+/**
+ * Search state shared by every account in one scan. Searches run one at a
+ * time: GitHub's secondary rate limits penalize concurrent search requests.
+ * After a rate-limit response the remaining searches are skipped, not retried;
+ * the tick fails and its backoff decides when to try again.
+ */
+interface SearchQueue {
+  limited: boolean;
+}
+
+async function search(deps: Deps, q: SearchQueue, login: string, args: string[], errors: string[]): Promise<SearchHit[]> {
+  if (q.limited) return [];
   const r = await deps.gh(login, args);
   if (!r.ok) {
+    if (RATE_LIMITED.test(r.stderr)) q.limited = true;
     errors.push(`${login}: gh ${args.slice(0, 4).join(" ")}: ${r.stderr.trim()}`);
     return [];
   }
@@ -54,14 +69,15 @@ interface Job {
   account: string;
 }
 
-async function searchAccount(deps: Deps, cfg: Config, a: Account, errors: string[]): Promise<Job[]> {
+async function searchAccount(deps: Deps, q: SearchQueue, cfg: Config, a: Account, errors: string[]): Promise<Job[]> {
   const base = ["--state", "open", "--limit", String(cfg.limit), "--json", "number,repository"];
   const runs = scopes(a).flatMap((scope) => [
     { role: "author" as const, args: ["search", "prs", "--author", a.login, ...base, ...scope] },
     { role: "reviewer" as const, args: ["search", "prs", "--review-requested", a.login, ...base, ...scope] },
     { role: "reviewer" as const, args: ["search", "prs", "--reviewed-by", a.login, ...base, ...scope] },
   ]);
-  const results = await Promise.all(runs.map((r) => search(deps, a.login, r.args, errors)));
+  const results: SearchHit[][] = [];
+  for (const r of runs) results.push(await search(deps, q, a.login, r.args, errors));
   // A repo belongs to exactly one account; drop hits in repos another account covers.
   const mine = (repo: string) => accountFor(cfg, repo)?.login === a.login;
   const authored = new Set(runs.flatMap((r, i) => r.role === "author" ? (results[i] ?? []).map((hit) => `${hit.repo}#${hit.number}`.toLowerCase()) : []));
@@ -136,12 +152,18 @@ async function scanWorktrees(deps: Deps, cfg: Config, errors: string[]): Promise
  * Read-only scan for every configured account: its open authored PRs and review
  * requests within its scope, plus Orca worktrees of closed PRs in covered repos.
  * A PR found by several searches is fetched once; the first account and the
- * author role win.
+ * author role win. Searches run sequentially across all accounts.
  */
 export async function scan(deps: Deps, cfg: Config): Promise<ScanResult> {
   const errors: string[] = [];
+  const searchAll = async () => {
+    const q: SearchQueue = { limited: false };
+    const out: Job[][] = [];
+    for (const a of cfg.accounts) out.push(await searchAccount(deps, q, cfg, a, errors));
+    return out;
+  };
   const [found, worktrees] = await Promise.all([
-    Promise.all(cfg.accounts.map((a) => searchAccount(deps, cfg, a, errors))),
+    searchAll(),
     cfg.worktrees ? scanWorktrees(deps, cfg, errors) : Promise.resolve([]),
   ]);
   const all = found.flat();

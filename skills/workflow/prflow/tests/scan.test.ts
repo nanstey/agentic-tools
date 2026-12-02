@@ -142,10 +142,51 @@ describe("scan", () => {
 
   it("reports a failed search as an error", async () => {
     const { deps } = fakeDeps({});
-    const d: Deps = { ...deps, gh: async (l, a) => (a[0] === "search" ? fail("rate limited") : deps.gh(l, a)) };
+    const d: Deps = { ...deps, gh: async (l, a) => (a[0] === "search" ? fail("HTTP 502: Bad Gateway") : deps.gh(l, a)) };
     const r = await scan(d, config(DEFAULT_CONFIG.accounts, false));
     assert.equal(r.errors.length, 3);
-    assert.match(r.errors[0] ?? "", /^octocat: .*rate limited/);
+    assert.match(r.errors[0] ?? "", /^octocat: .*Bad Gateway/);
+  });
+
+  it("runs searches one at a time across all accounts", async () => {
+    const { deps } = fakeDeps({ search: (login, role) => (role === "author" ? [hit(login === "work" ? "Acme/x" : "me/tool", 1)] : []) });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let searches = 0;
+    const d: Deps = {
+      ...deps,
+      async gh(l, a) {
+        if (a[0] !== "search") return deps.gh(l, a);
+        searches++;
+        maxInFlight = Math.max(maxInFlight, ++inFlight);
+        try {
+          await new Promise((r) => setTimeout(r, 2));
+          return await deps.gh(l, a);
+        } finally {
+          inFlight--;
+        }
+      },
+    };
+    await scan(d, config([account("work", ["Acme"], ["Partner/shared"]), account("me")], true));
+    assert.equal(searches, 9);
+    assert.equal(maxInFlight, 1);
+  });
+
+  it("stops searching after a rate-limit response instead of retrying", async () => {
+    const { deps } = fakeDeps({});
+    const searched: string[] = [];
+    const d: Deps = {
+      ...deps,
+      async gh(l, a) {
+        if (a[0] !== "search") return deps.gh(l, a);
+        searched.push(l);
+        return fail("HTTP 403: You have exceeded a secondary rate limit");
+      },
+    };
+    const r = await scan(d, config([account("work", ["Acme"]), account("me")], false));
+    assert.deepEqual(searched, ["work"]);
+    assert.equal(r.errors.length, 1);
+    assert.match(r.errors[0] ?? "", /^work: .*secondary rate limit/);
   });
 
   it("finds worktrees of closed PRs by link or branch, only in covered repos", async () => {

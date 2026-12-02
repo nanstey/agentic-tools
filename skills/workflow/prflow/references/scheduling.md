@@ -74,8 +74,10 @@ you want the state and feed.
    nothing and exits 0.
 6. **Create the job** with the scheduler's own tooling, delivering stdout to
    the user and failures to wherever the user wants alerts. Pick an interval
-   of 10 to 30 minutes unless the user says otherwise; each run makes about
-   two GitHub searches per account scope plus one call per PR.
+   of 10 to 30 minutes unless the user says otherwise; each run makes three
+   GitHub searches per account scope, one at a time, plus one call per PR.
+   A rate-limited search stops the run's remaining searches; the tick fails
+   and its backoff sets the next attempt.
 7. **Verify** with the scheduler's run history after the first scheduled run.
 
 Never schedule anything that merges, approves, or comments. Turn off either
