@@ -20,6 +20,10 @@ export interface Deps {
   gitDirty(path: string): Promise<number | null>;
   /** Optional shared PR state directory. Omit to keep isolated fixture scans state-free. */
   prStateDir?: string;
+  /** Wait between searches and before rate-limit retries. Omitted: no wait (fixtures). */
+  sleep?(ms: number): Promise<void>;
+  /** Last good results per search, for rate-limit fallback. Omitted: no fallback. */
+  searchCache?: SearchCache;
 }
 
 export interface ScannedPr extends PrSnapshot { runState?: PrStateSummary }
@@ -28,6 +32,10 @@ export interface ScanResult {
   prs: ScannedPr[];
   worktrees: WorktreeItem[];
   errors: string[];
+  /** Searches that used their last good results after a rate limit: the scan is partial. */
+  warnings: string[];
+  /** The subset of `errors` from rate-limited searches with no cached results. */
+  rateLimited: string[];
 }
 
 /** Search scopes for one account: owners and repos are separate queries; none means unscoped. */
@@ -39,37 +47,90 @@ export function scopes(a: Account): string[][] {
   return out;
 }
 
-/** gh stderr for a GitHub rate limit (primary or secondary). */
-export const RATE_LIMITED = /rate limit/i;
+/** gh stderr for a GitHub rate limit (primary or secondary, HTTP 403 or 429). */
+export const RATE_LIMITED = /rate limit|HTTP 429/i;
+
+/** Seconds from a `Retry-After` value in gh stderr, `null` when absent. */
+export function retryAfterSeconds(stderr: string): number | null {
+  const m = /retry[- ]after:?\s*(\d+)/i.exec(stderr);
+  return m ? Number(m[1]) : null;
+}
+
+/** Last good hits of each search, keyed by `searchKey`; the tick backs it with the store. */
+export interface SearchCache {
+  get(key: string): SearchHit[] | null;
+  put(key: string, hits: SearchHit[]): void;
+}
+
+export const searchKey = (login: string, args: string[]): string => `${login} ${args.join(" ")}`;
 
 /**
  * Search state shared by every account in one scan. Searches run one at a
- * time: GitHub's secondary rate limits penalize concurrent search requests.
- * After a rate-limit response the remaining searches are skipped, not retried;
- * the tick fails and its backoff decides when to try again.
+ * time, `searchGapSeconds` apart: GitHub's secondary rate limits penalize
+ * bursts of search requests. A rate-limited search waits (`Retry-After`, else
+ * `searchRetrySeconds`) and retries up to `searchRetries` times, while the
+ * total wait stays within half the poll budget. A search still limited after
+ * that, and every later search in the scan, uses its last good hits from the
+ * cache (a warning) or, with none cached, fails the scan.
  */
 interface SearchQueue {
   limited: boolean;
+  started: boolean;
+  /** Milliseconds slept on rate-limit retries so far. */
+  waited: number;
 }
 
-async function search(deps: Deps, q: SearchQueue, login: string, args: string[], errors: string[]): Promise<SearchHit[]> {
-  if (q.limited) return [];
-  const r = await deps.gh(login, args);
-  if (!r.ok) {
-    if (RATE_LIMITED.test(r.stderr)) q.limited = true;
-    errors.push(`${login}: gh ${args.slice(0, 4).join(" ")}: ${r.stderr.trim()}`);
-    return [];
+const noSleep = async () => {};
+
+async function search(deps: Deps, cfg: Config, q: SearchQueue, login: string, args: string[], out: ScanResult): Promise<{ hits: SearchHit[]; stale: boolean }> {
+  const sleep = deps.sleep ?? noSleep;
+  const key = searchKey(login, args);
+  const what = `${login}: gh ${args.slice(0, 4).join(" ")}`;
+  const fallback = (stderr: string) => {
+    const cached = deps.searchCache?.get(key) ?? null;
+    if (cached) {
+      out.warnings.push(`${what}: rate limited; using its last good results (${cached.length} PRs): ${stderr}`);
+      return { hits: cached, stale: true };
+    }
+    out.errors.push(`${what}: ${stderr}`);
+    out.rateLimited.push(`${what}: ${stderr}`);
+    return { hits: [], stale: false };
+  };
+  if (q.limited) return fallback("skipped after an earlier search stayed rate limited");
+  const rails = cfg.rails;
+  for (let attempt = 0; ; attempt++) {
+    if (q.started) await sleep(rails.searchGapSeconds * 1000);
+    q.started = true;
+    const r = await deps.gh(login, args);
+    if (r.ok) {
+      const hits = parseSearch(r.stdout);
+      deps.searchCache?.put(key, hits);
+      return { hits, stale: false };
+    }
+    const stderr = r.stderr.trim();
+    if (!RATE_LIMITED.test(stderr)) {
+      out.errors.push(`${what}: ${stderr}`);
+      return { hits: [], stale: false };
+    }
+    const wait = (retryAfterSeconds(stderr) ?? rails.searchRetrySeconds) * 1000;
+    if (attempt >= rails.searchRetries || q.waited + wait > (rails.pollBudgetSeconds * 1000) / 2) {
+      q.limited = true;
+      return fallback(stderr);
+    }
+    q.waited += wait;
+    await sleep(wait);
   }
-  return parseSearch(r.stdout);
 }
 
 interface Job {
   hit: SearchHit;
   role: Role;
   account: string;
+  /** Found only through a stale (cached) search: dropped unless the fresh fetch shows it open. */
+  stale: boolean;
 }
 
-async function searchAccount(deps: Deps, q: SearchQueue, cfg: Config, a: Account, errors: string[]): Promise<Job[]> {
+async function searchAccount(deps: Deps, q: SearchQueue, cfg: Config, a: Account, out: ScanResult): Promise<Job[]> {
   const base = ["--state", "open", "--limit", String(cfg.limit), "--json", "number,repository"];
   const runs = scopes(a).flatMap((scope) => [
     { role: "author" as const, args: ["search", "prs", "--author", a.login, ...base, ...scope] },
@@ -77,12 +138,17 @@ async function searchAccount(deps: Deps, q: SearchQueue, cfg: Config, a: Account
     { role: "reviewer" as const, args: ["search", "prs", "--reviewed-by", a.login, ...base, ...scope] },
   ]);
   const results: SearchHit[][] = [];
-  for (const r of runs) results.push(await search(deps, q, a.login, r.args, errors));
+  const stale: boolean[] = [];
+  for (const r of runs) {
+    const res = await search(deps, cfg, q, a.login, r.args, out);
+    results.push(res.hits);
+    stale.push(res.stale);
+  }
   // A repo belongs to exactly one account; drop hits in repos another account covers.
   const mine = (repo: string) => accountFor(cfg, repo)?.login === a.login;
   const authored = new Set(runs.flatMap((r, i) => r.role === "author" ? (results[i] ?? []).map((hit) => `${hit.repo}#${hit.number}`.toLowerCase()) : []));
   return runs.flatMap((r, i) =>
-    (results[i] ?? []).filter((hit) => mine(hit.repo) && !(r.role === "reviewer" && authored.has(`${hit.repo}#${hit.number}`.toLowerCase()))).map((hit) => ({ hit, role: r.role, account: a.login })),
+    (results[i] ?? []).filter((hit) => mine(hit.repo) && !(r.role === "reviewer" && authored.has(`${hit.repo}#${hit.number}`.toLowerCase()))).map((hit) => ({ hit, role: r.role, account: a.login, stale: stale[i] ?? false })),
   );
 }
 
@@ -155,11 +221,12 @@ async function scanWorktrees(deps: Deps, cfg: Config, errors: string[]): Promise
  * author role win. Searches run sequentially across all accounts.
  */
 export async function scan(deps: Deps, cfg: Config): Promise<ScanResult> {
-  const errors: string[] = [];
+  const result: ScanResult = { prs: [], worktrees: [], errors: [], warnings: [], rateLimited: [] };
+  const errors = result.errors;
   const searchAll = async () => {
-    const q: SearchQueue = { limited: false };
+    const q: SearchQueue = { limited: false, started: false, waited: 0 };
     const out: Job[][] = [];
-    for (const a of cfg.accounts) out.push(await searchAccount(deps, q, cfg, a, errors));
+    for (const a of cfg.accounts) out.push(await searchAccount(deps, q, cfg, a, result));
     return out;
   };
   const [found, worktrees] = await Promise.all([
@@ -167,7 +234,9 @@ export async function scan(deps: Deps, cfg: Config): Promise<ScanResult> {
     cfg.worktrees ? scanWorktrees(deps, cfg, errors) : Promise.resolve([]),
   ]);
   const all = found.flat();
-  const ordered = [...all.filter((j) => j.role === "author"), ...all.filter((j) => j.role === "reviewer")];
+  // A fresh hit wins over a stale one for the same PR and role.
+  const fresh = (js: Job[]) => [...js.filter((j) => !j.stale), ...js.filter((j) => j.stale)];
+  const ordered = [...fresh(all.filter((j) => j.role === "author")), ...fresh(all.filter((j) => j.role === "reviewer"))];
   const seen = new Set<string>();
   const jobs = ordered.filter((j) => {
     const k = `${j.hit.repo}#${j.hit.number}`.toLowerCase();
@@ -175,7 +244,11 @@ export async function scan(deps: Deps, cfg: Config): Promise<ScanResult> {
     seen.add(k);
     return true;
   });
-  const fetched = await Promise.all(jobs.map((j) => fetchPr(deps, j, errors)));
+  const fetched = await Promise.all(jobs.map(async (j) => {
+    const p = await fetchPr(deps, j, errors);
+    // A cached hit is only a hint: keep it only while GitHub still shows it open.
+    return p && j.stale && p.state !== "OPEN" ? null : p;
+  }));
   const prs: ScannedPr[] = fetched.filter((p): p is PrSnapshot => p !== null);
   if (deps.prStateDir) for (const pr of prs) {
     const [owner, repo] = pr.repo.split("/");
@@ -185,7 +258,9 @@ export async function scan(deps: Deps, cfg: Config): Promise<ScanResult> {
       if (existsSync(path)) pr.runState = summarizePrStore(readPrStore(path, identity), pr.headSha);
     } catch (e) { console.warn(`${pr.repo}#${pr.number}: cannot read optional PR state: ${(e as Error).message}`); }
   }
-  return { prs, worktrees, errors };
+  result.prs = prs;
+  result.worktrees = worktrees;
+  return result;
 }
 
 export function plan(result: ScanResult): Classification[] {

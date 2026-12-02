@@ -87,6 +87,7 @@ export function realDeps(): RealDeps {
   return {
     whoami,
     now: () => Date.now(),
+    sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
     setChildTimeout(ms) {
       childTimeoutMs = ms;
     },

@@ -243,6 +243,15 @@ export interface Rails {
    * Then prflow interrupts it and restarts it with the brief.
    */
   busyWaitMinutes: number;
+  /** Pause between consecutive GitHub searches in one scan. */
+  searchGapSeconds: number;
+  /** Retries of a rate-limited search (HTTP 403 secondary limit or 429). */
+  searchRetries: number;
+  /**
+   * Wait before retrying a rate-limited search when GitHub sends no
+   * `Retry-After`. Retry waits in one scan stay within half of `pollBudgetSeconds`.
+   */
+  searchRetrySeconds: number;
 }
 
 export const DEFAULT_RAILS: Rails = {
@@ -259,6 +268,9 @@ export const DEFAULT_RAILS: Rails = {
   leaseMinutes: 45,
   maxAttempts: 3,
   busyWaitMinutes: 45,
+  searchGapSeconds: 2,
+  searchRetries: 2,
+  searchRetrySeconds: 30,
 };
 
 /** Validate a `rails` object: known keys only, positive integers. Missing keys use defaults. */

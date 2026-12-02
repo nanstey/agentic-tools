@@ -24,8 +24,8 @@ test("shared PR parser and check summary retain the prflow facts behavior", () =
 });
 
 test("stored PR annotations do not change kind or dispatch decision", () => {
-  const base: ScanResult = { prs: [snapshot], worktrees: [], errors: [] };
-  const withRunState: ScanResult = { prs: [{ ...snapshot, runState: { packetVerdict: "pass", packetHead: snapshot.headSha, roundsUsed: 3, lastCompletion: "complete" } }], worktrees: [], errors: [] };
+  const base: ScanResult = { prs: [snapshot], worktrees: [], errors: [], warnings: [], rateLimited: [] };
+  const withRunState: ScanResult = { prs: [{ ...snapshot, runState: { packetVerdict: "pass", packetHead: snapshot.headSha, roundsUsed: 3, lastCompletion: "complete" } }], worktrees: [], errors: [], warnings: [], rateLimited: [] };
   const before = plan(base)[0]!;
   const after = plan(withRunState)[0]!;
   assert.equal(after.kind, before.kind);

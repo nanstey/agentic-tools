@@ -47,6 +47,8 @@ and prflow moved its card out; detail: path, old and new state, reason, and the
 new comment), and `worktree-status` (prflow moved a development worktree's
 board column; detail: path, old and new state, reason). A `worktree-status`
 event's `kind` is `worktree-status` and its `version` is the new state.
+`scan-partial` (system-wide) names one rate-limited search that used its last
+good results in this tick.
 
 Action events: a live action emits `dispatched` before its command, then
 `archived` or `unblocked` on success, or `action-failed`. `needs-decision` and
@@ -98,13 +100,22 @@ All limits come from the config `prflow.rails` object; see `SKILL.md` for defaul
 | Child timeout: `childTimeoutSeconds` | Each `gh`, `git`, or `orca-ide` process is killed after this and counts as failed |
 | Pause | While prflow is paused, `tick` does nothing: no scan, no actions, no output. Its events print on the first tick after `prflow resume`. A paused item is still scanned and reported but starts nothing |
 | Dry run | Config `prflow.actions.dryRun`, `prflow.dispatch.dryRun`, and `prflow.review.dryRun` (each default `true`) or `tick --dry-run`: no side effects; dry-run announcements honour `startsPerTick` |
+| Search pacing: `searchGapSeconds`, `searchRetries`, `searchRetrySeconds` | Searches run one at a time, `searchGapSeconds` apart. A search rate limited by GitHub (HTTP 403 secondary limit or 429) waits for `Retry-After`, else `searchRetrySeconds`, and retries up to `searchRetries` times; retry waits in one scan stay within half of `pollBudgetSeconds` |
 | Busy wait: `busyWaitMinutes` | A busy Pi session may hold up a brief this long; then prflow interrupts it and restarts it with the brief (`references/dispatch.md`) |
 
 ## Tick
 
 1. Skip silently while backing off or while another tick holds the lock.
-2. Scan within the poll budget. Any scan error fails the tick: no state
-   besides the failed run and the backoff is written, and the exit code is 1.
+2. Scan within the poll budget. A search still rate limited after its retries,
+   and every later search in that scan, uses its last good results (meta
+   `search:<login> <args>`, written after each successful search). Each such
+   search emits one `scan-partial` event and the tick goes on. Its PRs are
+   fetched fresh, so they are not treated as closed or merged for being
+   missing; one that GitHub now shows closed or merged is dropped. Any other
+   scan error, or a rate-limited search with no last good results, fails the
+   tick: no state besides the failed run and the backoff is written, and the
+   exit code is 1. A failure caused only by rate limits writes no backoff and
+   does not count toward it, so the next scheduled tick scans again.
 3. Record items, watch open agent dispatches' and reviewers' Pi sessions
    (`references/dispatch.md`, `references/review.md`), record reviews posted on GitHub
    and sync review statuses, then reconcile open dispatches: a `cleanup` is done when its

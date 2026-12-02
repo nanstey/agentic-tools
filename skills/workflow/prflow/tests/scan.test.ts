@@ -172,21 +172,93 @@ describe("scan", () => {
     assert.equal(maxInFlight, 1);
   });
 
-  it("stops searching after a rate-limit response instead of retrying", async () => {
-    const { deps } = fakeDeps({});
+  it("spaces searches and retries a rate-limited search, honoring Retry-After", async () => {
+    const { deps } = fakeDeps({ own: [hit("Acme/x", 1)], prs: { "Acme/x#1": okJson(prResponse()) } });
+    const slept: number[] = [];
+    let limited = 1;
+    const d: Deps = {
+      ...deps,
+      async sleep(ms) { slept.push(ms); },
+      async gh(l, a) {
+        if (a[0] === "search" && limited-- > 0) return fail("HTTP 403: You have exceeded a secondary rate limit (Retry-After: 7)");
+        return deps.gh(l, a);
+      },
+    };
+    const r = await scan(d, config([account(ME, ["Acme"])], false));
+    assert.deepEqual(r.errors, []);
+    assert.deepEqual(r.warnings, []);
+    assert.deepEqual(r.prs.map((p) => p.number), [1]);
+    // Retry after 7s, then the gap before the retry and before each later search.
+    assert.deepEqual(slept, [7000, 2000, 2000, 2000]);
+  });
+
+  it("falls back to each search's last good results once retries run out", async () => {
+    const { deps } = fakeDeps({
+      own: [hit("Acme/x", 1), hit("Acme/x", 2)],
+      prs: { "Acme/x#1": okJson(prResponse()), "Acme/x#2": okJson(prResponse({ state: "MERGED" })) },
+    });
+    const cache = new Map<string, { repo: string; number: number }[]>();
+    const searchCache = { get: (k: string) => cache.get(k) ?? null, put: (k: string, h: { repo: string; number: number }[]) => void cache.set(k, h) };
+    const cfgOne = config([account(ME, ["Acme"])], false);
+    // A good scan fills the cache.
+    await scan({ ...deps, searchCache }, cfgOne);
+    assert.equal(cache.size, 3);
+
+    const slept: number[] = [];
     const searched: string[] = [];
     const d: Deps = {
       ...deps,
+      searchCache,
+      async sleep(ms) { slept.push(ms); },
+      async gh(l, a) {
+        if (a[0] !== "search") return deps.gh(l, a);
+        searched.push(a[2] ?? "");
+        return fail("HTTP 429: too many requests");
+      },
+    };
+    const r = await scan(d, cfgOne);
+    // The first search is tried 1 + searchRetries times; later searches use the cache untried.
+    assert.deepEqual(searched, ["--author", "--author", "--author"]);
+    assert.deepEqual(slept.filter((ms) => ms === 30_000), [30_000, 30_000]);
+    assert.deepEqual(r.errors, []);
+    assert.equal(r.warnings.length, 3);
+    assert.match(r.warnings[0] ?? "", /^octocat: gh search prs --author octocat: rate limited; using its last good results \(2 PRs\)/);
+    // A stale hit GitHub now shows merged is dropped; the open one stays.
+    assert.deepEqual(r.prs.map((p) => p.number), [1]);
+  });
+
+  it("fails a rate-limited search with no cached results, and keeps retry waits within half the poll budget", async () => {
+    const { deps } = fakeDeps({});
+    const slept: number[] = [];
+    const searched: string[] = [];
+    const d: Deps = {
+      ...deps,
+      async sleep(ms) { slept.push(ms); },
       async gh(l, a) {
         if (a[0] !== "search") return deps.gh(l, a);
         searched.push(l);
         return fail("HTTP 403: You have exceeded a secondary rate limit");
       },
     };
-    const r = await scan(d, config([account("work", ["Acme"]), account("me")], false));
-    assert.deepEqual(searched, ["work"]);
-    assert.equal(r.errors.length, 1);
+    const c = { ...config([account("work", ["Acme"]), account("me")], false) };
+    c.rails = { ...c.rails, searchRetrySeconds: 50 };
+    const r = await scan(d, c);
+    // One retry fits in 60s (half of 120s); a second would not.
+    assert.deepEqual(searched, ["work", "work"]);
+    assert.deepEqual(slept, [50_000, 2000]);
+    assert.equal(r.errors.length, 6);
+    assert.deepEqual(r.rateLimited, r.errors);
     assert.match(r.errors[0] ?? "", /^work: .*secondary rate limit/);
+  });
+
+  it("does not retry other search errors", async () => {
+    const { deps } = fakeDeps({});
+    let n = 0;
+    const d: Deps = { ...deps, async gh(l, a) { if (a[0] !== "search") return deps.gh(l, a); n++; return fail("HTTP 502"); } };
+    const r = await scan(d, config([account(ME)], false));
+    assert.equal(n, 3);
+    assert.equal(r.errors.length, 3);
+    assert.deepEqual(r.rateLimited, []);
   });
 
   it("finds worktrees of closed PRs by link or branch, only in covered repos", async () => {

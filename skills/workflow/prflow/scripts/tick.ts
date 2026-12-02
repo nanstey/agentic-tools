@@ -10,7 +10,8 @@ import { backoffMs } from "./core/rails.ts";
 import { changeNote, renderTickReport, snapshotOf, sortItems, tickFingerprint, type Snapshot } from "./core/report.ts";
 import type { Classification } from "../../../../lib/pr/types.ts";
 import { reconcile, type TickContext } from "./dispatch.ts";
-import { plan, scan, type CmdResult, type Deps, type ScanResult } from "./scan.ts";
+import { plan, scan, type CmdResult, type Deps, type ScanResult, type SearchCache } from "./scan.ts";
+import type { SearchHit } from "./adapters/gh.ts";
 import type { Dispatch, ItemRow, Store } from "./store.ts";
 
 export interface TickDeps extends Deps {
@@ -111,6 +112,27 @@ export const META = {
   reportItems: "report_items",
 } as const;
 
+/** Meta key prefix for a search's last good hits (`searchKey`). */
+export const SEARCH_CACHE_PREFIX = "search:";
+
+/** Last good search hits kept in the store's meta table. */
+export function searchCache(store: Store): SearchCache {
+  return {
+    get(key) {
+      const v = store.getMeta(SEARCH_CACHE_PREFIX + key);
+      if (v === null) return null;
+      try {
+        return JSON.parse(v) as SearchHit[];
+      } catch {
+        return null;
+      }
+    },
+    put(key, hits) {
+      store.setMeta(SEARCH_CACHE_PREFIX + key, JSON.stringify(hits));
+    },
+  };
+}
+
 /** Reject when `p` takes longer than `ms`. */
 export function withBudget<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -203,10 +225,16 @@ export async function tick(
   // Another tick is still running and will report.
   if (!store.tryLock(start)) return quiet;
   const runId = store.startRun(start, opts.dryRun);
+  let rateLimitedOnly = false;
   try {
-    const result = await withBudget(scan(deps, cfg), cfg.rails.pollBudgetSeconds * 1000, "scan");
-    if (result.errors.length) throw new Error(`scan incomplete:\n${result.errors.map((e) => `warn: ${e}`).join("\n")}`);
+    const result = await withBudget(scan({ ...deps, searchCache: searchCache(store) }, cfg), cfg.rails.pollBudgetSeconds * 1000, "scan");
+    if (result.errors.length) {
+      rateLimitedOnly = result.rateLimited.length === result.errors.length;
+      throw new Error(`scan incomplete:\n${result.errors.map((e) => `warn: ${e}`).join("\n")}`);
+    }
     const now = deps.now();
+    // A partial scan: a rate-limited search used its last good results.
+    for (const w of result.warnings) store.appendEvent(now, { type: "scan-partial", detail: w });
     const items = plan(result);
     store.upsertItems(items, now);
     store.setMeta(META.lastScanAt, String(now));
@@ -237,11 +265,14 @@ export async function tick(
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     const now = deps.now();
+    store.finishRun(runId, now, { ok: false, error: msg });
+    // A search rate limit clears within minutes: it does not count as a failed
+    // tick, so the next scheduled tick tries again instead of backing off.
+    if (rateLimitedOnly) return { stdout: "", stderr: `prflow tick failed (rate limited, no backoff): ${msg}\n`, exitCode: 1 };
     const failures = Number(store.getMeta(META.failures) ?? 0) + 1;
     const wait = backoffMs(cfg.rails, failures);
     store.setMeta(META.failures, String(failures));
     store.setMeta(META.nextTickAt, String(now + wait));
-    store.finishRun(runId, now, { ok: false, error: msg });
     const until = new Date(now + wait).toISOString().slice(0, 16).replace("T", " ") + "Z";
     return { stdout: "", stderr: `prflow tick failed (${failures} in a row; next tick after ${until}): ${msg}\n`, exitCode: 1 };
   } finally {

@@ -29,7 +29,10 @@
       "childTimeoutSeconds": 60,
       "leaseMinutes": 45,
       "maxAttempts": 3,
-      "busyWaitMinutes": 45
+      "busyWaitMinutes": 45,
+      "searchGapSeconds": 2,
+      "searchRetries": 2,
+      "searchRetrySeconds": 30
     },
     "actions": {
       "$comment": "prflow.actions.dryRun: tick actions (archive clean worktrees) are announced only while true. Set false to act.",

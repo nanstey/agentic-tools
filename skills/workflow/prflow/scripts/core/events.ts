@@ -27,7 +27,9 @@ export type EventType =
   /** A Blocked worktree's unblock conditions held and prflow moved its card out. */
   | "unblocked"
   /** prflow moved a development worktree's board column to match its sessions and PR. */
-  | "worktree-status";
+  | "worktree-status"
+  /** A rate-limited search used its last good results; the scan was partial. */
+  | "scan-partial";
 
 export interface PrflowEvent {
   /** ISO timestamp. */
