@@ -95,7 +95,7 @@ describe("beginDispatch", () => {
 
   it("trips the loop breaker on the 9th start across versions in 24h", () => {
     const s = tempStore();
-    const rails = { perHour: 99 };
+    const rails = {};
     for (let i = 0; i < 8; i++) startAndClose(s, ctx(T0 + i * MIN, rails), req("Acme/x#1", `v${i}`), "done");
     const r = beginDispatch(s, ctx(T0 + 9 * MIN, rails), req("Acme/x#1", "v9"));
     assert.ok(!r.ok && r.reason.includes("across versions"));
@@ -112,27 +112,27 @@ describe("beginDispatch", () => {
     assert.equal(s.item("Acme/b#2"), null, "a cap defers; it does not pause");
   });
 
-  it("enforces the open and hourly caps from the store", () => {
+  it("enforces the open cap from the store and has no hourly or daily cap", () => {
     const s = tempStore();
     beginDispatch(s, ctx(), req("Acme/a#1"));
     assert.equal(beginDispatch(s, ctx(T0, { maxOpen: 1 }), req("Acme/b#2")).ok, false);
-    assert.equal(beginDispatch(s, ctx(T0, { perHour: 1 }), req("Acme/b#2")).ok, false);
-    assert.ok(beginDispatch(s, ctx(T0 + 2 * HOUR_MS, { perHour: 1 }), req("Acme/b#2")).ok);
+    const t = tempStore();
+    for (let i = 0; i < 40; i++) startAndClose(t, ctx(T0 + i * MIN), req(`Acme/z#${i + 1}`), "done");
+    assert.ok(beginDispatch(t, ctx(T0 + 41 * MIN), req("Acme/z#99")).ok, "many starts in an hour or a day do not block");
   });
 
   it("exempts cleanup and unblock from the caps and leaves them out of the counts", () => {
     const s = tempStore();
-    const rails = { maxOpen: 1, perHour: 1 };
+    const rails = { maxOpen: 1 };
     assert.ok(beginDispatch(s, ctx(T0, rails), req("Acme/a#1")).ok);
     assert.ok(beginDispatch(s, ctx(T0, rails), req("Acme/b#2", "v1", "cleanup")).ok, "cleanup skips full caps");
     assert.ok(beginDispatch(s, ctx(T0, rails), req("Acme/c#3", "v1", "unblock")).ok, "unblock skips full caps");
     assert.equal(beginDispatch(s, ctx(T0, rails), req("Acme/d#4")).ok, false, "session starts stay capped");
 
     const t = tempStore();
-    const loose = { maxOpen: 1, perHour: 2 };
-    for (let i = 0; i < 3; i++) assert.ok(beginDispatch(t, ctx(T0, loose), req(`Acme/w${i}#${i + 1}`, "v1", "cleanup")).ok);
-    assert.ok(beginDispatch(t, ctx(T0, loose), req("Acme/x#9")).ok, "open and recent cleanups do not count");
-    assert.ok(beginDispatch(t, ctx(T0, loose), req("Acme/y#9", "v1", "unblock")).ok);
+    for (let i = 0; i < 3; i++) assert.ok(beginDispatch(t, ctx(T0, rails), req(`Acme/w${i}#${i + 1}`, "v1", "cleanup")).ok);
+    assert.ok(beginDispatch(t, ctx(T0, rails), req("Acme/x#9")).ok, "open cleanups do not count");
+    assert.ok(beginDispatch(t, ctx(T0, rails), req("Acme/y#9", "v1", "unblock")).ok);
   });
 
   it("still dedups, pauses, and loop-breaks sessionless dispatches", () => {

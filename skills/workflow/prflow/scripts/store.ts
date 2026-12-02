@@ -588,8 +588,8 @@ export class Store {
     }));
   }
 
-  /** Count `started` ledger rows since `since`, optionally for one item and version, skipping `excludeKinds`. */
-  countStarts(since: number, item?: string, version?: string, excludeKinds: readonly string[] = []): number {
+  /** Count `started` ledger rows since `since`, optionally for one item and version. */
+  countStarts(since: number, item?: string, version?: string): number {
     let sql = "SELECT COUNT(*) AS n FROM ledger WHERE outcome = 'started' AND at > ?";
     const args: (string | number)[] = [since];
     if (item !== undefined) {
@@ -600,10 +600,6 @@ export class Store {
     if (version !== undefined) {
       sql += " AND version = ?";
       args.push(version);
-    }
-    if (excludeKinds.length > 0) {
-      sql += ` AND kind NOT IN (${excludeKinds.map(() => "?").join(", ")})`;
-      args.push(...excludeKinds);
     }
     return Number((this.db.prepare(sql).get(...args) as Row).n);
   }

@@ -9,7 +9,7 @@
  * reviewer, not draft, required checks finished, head not yet reviewed:
  * 1. Dedupe on (item, head8, kind); one reviewer per PR at a time, a newer head
  *    waits for the older reviewer to settle. At most `review.maxConcurrent`
- *    reviewers are open; the usual caps and loop breaker apply (`beginDispatch`).
+ *    reviewers are open; the `maxOpen` cap and loop breaker apply (`beginDispatch`).
  * 2. Create the review worktree (`orca-ide worktree create`, the only worktree
  *    prflow creates; run without the caller's Orca identity so it is top-level,
  *    and unparented if Orca still nests it) and set its Orca display name to the

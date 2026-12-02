@@ -11,7 +11,7 @@
  * worktrees are never touched. `prflow.actions.dryRun` (or `tick --dry-run`)
  * only announces the move. Live moves go through `beginDispatch` (kind
  * `unblock`), so pauses, the loop breaker, and per-version dedup apply; it
- * starts no Pi session, so the caps do not.
+ * starts no Pi session, so the `maxOpen` cap does not.
  */
 import { evaluate, parseConditions, type BlockedRecord, type Condition, type Facts, type OwnPrFacts } from "../../../../lib/blocked.ts";
 import { checkState, prDecision, type CheckState, type Pr } from "../../../../lib/task-status.ts";

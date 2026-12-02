@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DEFAULT_RAILS } from "../scripts/core/config.ts";
-import { backoffMs, canTransition, capWindow, checkStart, HOUR_MS, leaseExpired, MINUTE_MS, type DispatchState, type StartCounts } from "../scripts/core/rails.ts";
+import { backoffMs, canTransition, capWindow, checkStart, leaseExpired, MINUTE_MS, type DispatchState, type StartCounts } from "../scripts/core/rails.ts";
 
-const zero: StartCounts = { open: 0, lastHour: 0, sameVersion: 0, acrossVersions: 0 };
+const zero: StartCounts = { open: 0, sameVersion: 0, acrossVersions: 0 };
 
 describe("checkStart", () => {
   it("allows a start under every limit", () => {
@@ -12,7 +12,6 @@ describe("checkStart", () => {
 
   const caps: [keyof StartCounts, string, number][] = [
     ["open", "maxOpen", DEFAULT_RAILS.maxOpen],
-    ["lastHour", "perHour", DEFAULT_RAILS.perHour],
   ];
   for (const [field, cap, limit] of caps)
     it(`defers at the ${cap} cap and not below it`, () => {
@@ -21,7 +20,7 @@ describe("checkStart", () => {
     });
 
   it("lets sessionless starts past full caps", () => {
-    const full = { ...zero, open: DEFAULT_RAILS.maxOpen, lastHour: DEFAULT_RAILS.perHour };
+    const full = { ...zero, open: DEFAULT_RAILS.maxOpen };
     assert.equal(checkStart(DEFAULT_RAILS, full).ok, false);
     assert.deepEqual(checkStart(DEFAULT_RAILS, full, true), { ok: true });
     const v = checkStart(DEFAULT_RAILS, { ...full, sameVersion: 3 }, true);
@@ -46,16 +45,14 @@ describe("checkStart", () => {
   });
 
   it("uses configured limits", () => {
-    assert.equal(checkStart({ ...DEFAULT_RAILS, perHour: 1 }, { ...zero, lastHour: 1 }).ok, false);
+    assert.equal(checkStart({ ...DEFAULT_RAILS, maxOpen: 1 }, { ...zero, open: 1 }).ok, false);
   });
 });
 
 describe("capWindow", () => {
-  it("announces the hourly cap once per hour and the open cap once per tick", () => {
-    const t = Date.parse("2026-01-12T17:10:00Z");
-    assert.equal(capWindow("perHour", t, 5), capWindow("perHour", t + 40 * MINUTE_MS, 6));
-    assert.notEqual(capWindow("perHour", t, 5), capWindow("perHour", t + HOUR_MS, 5));
-    assert.notEqual(capWindow("maxOpen", t, 5), capWindow("maxOpen", t, 6));
+  it("announces the open cap once per tick", () => {
+    assert.equal(capWindow("maxOpen", 5), capWindow("maxOpen", 5));
+    assert.notEqual(capWindow("maxOpen", 5), capWindow("maxOpen", 6));
   });
 });
 

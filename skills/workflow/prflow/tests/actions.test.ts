@@ -134,7 +134,7 @@ describe("cleanup action", () => {
       worktrees: [wtRow("/w/a", 5), wtRow("/w/b", 6)],
       refs: { [WT_REF]: prRef(5, "CLOSED"), [WT_REF.replace("view 5", "view 6")]: prRef(6, "MERGED") },
     });
-    const out = (await runTick(w, s, { worktrees: true, rails: { maxOpen: 1, perHour: 1 } })).stdout;
+    const out = (await runTick(w, s, { worktrees: true, rails: { maxOpen: 1 } })).stdout;
     assert.deepEqual(w.effects, ["archive /w/a", "archive /w/b", "delete-branch b6"]);
     assert.doesNotMatch(out, /rail-tripped/);
   });

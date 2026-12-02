@@ -3,15 +3,15 @@
  * planned -> launched -> working -> done | failed | stale | abandoned.
  *
  * `beginDispatch` is the only way to start work. It enforces idempotency on
- * (item, version, kind), pauses, retries, the loop breaker, and the caps
- * (sessionless kinds skip the caps), then
+ * (item, version, kind), pauses, retries, the loop breaker, and the `maxOpen` cap
+ * (sessionless kinds skip the cap), then
  * writes the `planned` row, a `started` ledger row, and the caller's event, all
  * before the caller performs any side effect.
  */
 import type { Rails } from "./core/config.ts";
 import type { EventInput } from "./core/events.ts";
 import { legacyCovers } from "./core/legacy.ts";
-import { capWindow, checkStart, DAY_MS, HOUR_MS, isOpen, isSessionless, leaseExpired, SESSIONLESS_KINDS, type DispatchState } from "./core/rails.ts";
+import { capWindow, checkStart, DAY_MS, isOpen, isSessionless, leaseExpired, type DispatchState } from "./core/rails.ts";
 import type { Kind } from "../../../../lib/pr/types.ts";
 import type { Dispatch, Store } from "./store.ts";
 
@@ -73,7 +73,6 @@ export function beginDispatch(store: Store, ctx: TickContext, req: StartRequest)
 
   const verdict = checkStart(rails, {
     open: store.openDispatches().filter((d) => !isSessionless(d.kind)).length,
-    lastHour: store.countStarts(now - HOUR_MS, undefined, undefined, SESSIONLESS_KINDS),
     sameVersion: store.countStarts(now - DAY_MS, item, version),
     acrossVersions: store.countStarts(now - DAY_MS, item),
   }, isSessionless(kind));
@@ -83,7 +82,7 @@ export function beginDispatch(store: Store, ctx: TickContext, req: StartRequest)
     return { ok: false, reason: `loop breaker: ${verdict.reason}` };
   }
   if (!verdict.ok && verdict.rail === "cap") {
-    const key = `cap-announced:${capWindow(verdict.cap, now, ctx.tickId)}`;
+    const key = `cap-announced:${capWindow(verdict.cap, ctx.tickId)}`;
     if (store.getMeta(key) === null) {
       store.setMeta(key, String(now));
       store.appendEvent(now, { type: "rail-tripped", detail: `cap ${verdict.cap}=${verdict.limit} reached; further starts wait` });

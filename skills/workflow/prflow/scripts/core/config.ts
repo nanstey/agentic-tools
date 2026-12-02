@@ -216,8 +216,6 @@ export const DEFAULT_LIMIT = 50;
 export interface Rails {
   /** Session dispatches open (planned, launched, working) at once. */
   maxOpen: number;
-  /** Session dispatch starts per rolling hour. */
-  perHour: number;
   /** Starts for one item and version in 24 hours that pause the item. */
   loopSameVersion: number;
   /** Starts for one item across versions in 24 hours that pause the item. */
@@ -252,7 +250,6 @@ export interface Rails {
 
 export const DEFAULT_RAILS: Rails = {
   maxOpen: 5,
-  perHour: 6,
   loopSameVersion: 3,
   loopAcrossVersions: 8,
   backoffBaseMinutes: 15,
@@ -268,7 +265,7 @@ export const DEFAULT_RAILS: Rails = {
 };
 
 /** Removed rails keys an older config may still set; they are ignored. */
-export const OBSOLETE_RAILS: readonly string[] = ["startsPerTick", "perDay"];
+export const OBSOLETE_RAILS: readonly string[] = ["startsPerTick", "perHour", "perDay"];
 
 /**
  * Validate a `rails` object: known keys only, positive integers. Missing keys

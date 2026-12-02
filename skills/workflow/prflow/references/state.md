@@ -92,7 +92,7 @@ All limits come from the config `prflow.rails` object; see `SKILL.md` for defaul
 
 | Rail | Effect |
 | --- | --- |
-| Caps: `maxOpen` open dispatches, `perHour` starts in a rolling hour | The start waits for a later tick. `rail-tripped` is emitted once per tick (`maxOpen`) or hour (`perHour`). Only dispatches that start a Pi session count and are capped; `cleanup` and `unblock` skip the caps |
+| Cap: `maxOpen` open dispatches | The start waits for a later tick. `rail-tripped` is emitted once per tick. Only dispatches that start a Pi session count and are capped; `cleanup` and `unblock` skip the cap |
 | Reviewers: `prflow.review.maxConcurrent` (default 2) | Reviewer dispatches open at once; more wait, with `rail-tripped` once per tick. In dry run it caps announcements per tick |
 | Loop breaker: `loopSameVersion` starts for one item and version, or `loopAcrossVersions` starts for one item, in 24 hours | The item is paused; `rail-tripped` and `paused` are emitted |
 | Backoff: `backoffBaseMinutes`, doubling to `backoffMaxMinutes` | After a failed tick, ticks before the next allowed time exit 0 with no output |
