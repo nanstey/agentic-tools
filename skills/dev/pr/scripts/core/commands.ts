@@ -3,7 +3,7 @@ import { authorize, renderAuthorizationTable, type PrOwner } from "./authorize.t
 import { nextPhase } from "./lifecycle.ts";
 import { snapshot, policyHash, targetRoot } from "./resolve.ts";
 import { lifecycleFacts, localHeadUnavailable } from "./facts.ts";
-import { option, positional, boolean, modeValue, actionValue, ownerValue } from "../cli/args.ts";
+import { option, positional, boolean, list, modeValue, actionValue, ownerValue } from "../cli/args.ts";
 import { requireRun, blocked, invoke, isRecord, type Clock, type CommandRunner } from "./runner.ts";
 import { changeRun, finishRun, getRun, identityOf, startRun, statePath } from "./run.ts";
 
@@ -81,7 +81,27 @@ export async function mutationCommand(command: string, args: string[], runner: C
   if (mutation && run) assertAuthorized(run, pr.owner, mutation);
   return handler({ args, pr, runId, runner, clock });
 }
-export async function runCommand(args: string[], runner: CommandRunner, clock: Clock): Promise<unknown> {
+function rerequestSkips(args: string[]): Record<string, string> {
+  const skips: Record<string, string> = {};
+  for (const value of list(args, "--rerequest-skip")) {
+    const split = value.indexOf("="); const login = value.slice(0, split).trim(); const reason = value.slice(split + 1).trim();
+    if (split < 1 || !login || !reason) return blocked("rerequest skip", value, "--rerequest-skip <login>=<reason>");
+    skips[login] = reason;
+  }
+  return skips;
+}
+// A run that answered review feedback must leave each answered reviewer with a pending request, or an explicit skip reason.
+async function reviewerRequestGate(pr: PrSnapshot, run: ReturnType<typeof getRun>, args: string[], runner: CommandRunner, rerequest: Rerequest): Promise<Record<string, unknown>> {
+  const skips = rerequestSkips(args);
+  if (pr.owner !== "own" || pr.fork) return {};
+  const { requested = [] } = await rerequest(pr, runner, true) as { requested?: string[] };
+  const awaiting = requested.filter((login) => !(login in skips));
+  const mode = run.force ? "force" : modeValue(run.mode ?? undefined);
+  const canRequest = authorize(actionValue(run.action), mode, pr.owner, run.drafted_for_changes).includes("rerequest");
+  if (awaiting.length && canRequest) return blocked("reviewer re-request", `${awaiting.join(", ")} reviewed an earlier head or had their threads answered and have no pending review request`, `pr rerequest ${pr.number} --run ${run.id}, or --rerequest-skip <login>=<reason> for each reviewer you deliberately skip`);
+  return { ...(awaiting.length ? { reviewers_awaiting_rerequest: awaiting } : {}), ...(Object.keys(skips).length ? { rerequest_skips: skips } : {}) };
+}
+export async function runCommand(args: string[], runner: CommandRunner, clock: Clock, rerequest: Rerequest): Promise<unknown> {
   const [operation, ...rest] = args; const target = option(rest, "--pr");
   if (!target) return blocked("run arguments", "--pr is required", "a PR target");
   const pr = await snapshot(target, runner);
@@ -100,7 +120,8 @@ export async function runCommand(args: string[], runner: CommandRunner, clock: C
   if (operation === "end") {
     const completion = option(rest, "--completion") ?? "complete";
     if (!["complete", "pending", "forced", "blocked"].includes(completion)) return blocked("completion", completion, "complete, pending, forced, or blocked");
-    return { run: finishRun(pr, id, completion) };
+    const gate = ["complete", "pending"].includes(completion) ? await reviewerRequestGate(pr, current, rest, runner, rerequest) : {};
+    return { run: finishRun(pr, id, completion), ...gate };
   }
   return blocked("usage", "unknown run operation", "start, get, update, or end");
 }

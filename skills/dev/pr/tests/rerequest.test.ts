@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rerequest } from "../scripts/phases/07-threads.ts";
+import { execute } from "../scripts/pr.ts";
 import type { Snapshot } from "../scripts/core/resolve.ts";
 import type { CommandRunner } from "../scripts/core/runner.ts";
 
@@ -38,7 +39,7 @@ function fixture(options: { reviews?: unknown[]; users?: string[]; threads?: unk
     if (args[0] === "api" && args[1] === "graphql" && joined.includes("recentCommits")) return { ok: true, stdout: snapshotPayload(), stderr: "" };
     if (args[0] === "api" && args[1] === "graphql") return { ok: true, stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: options.threads ?? [], pageInfo: { hasNextPage: false, endCursor: null } } } } } }), stderr: "" };
     if (args[0] === "pr" && args[1] === "view" && args.includes("number,url")) return { ok: true, stdout: JSON.stringify({ number: 7, url: "https://github.com/acme/repo/pull/7" }), stderr: "" };
-    if (args[0] === "api" && args[1] === "user") return { ok: true, stdout: '"pr-author"', stderr: "" };
+    if (args[0] === "api" && args[1] === "user") return { ok: true, stdout: "pr-author", stderr: "" };
     if (args[0] === "pr" && args[1] === "view") return { ok: true, stdout: JSON.stringify({ author: { login: "pr-author" }, headRefName: "topic", headRefOid: head, baseRefName: "main", baseRefOid: base, isCrossRepository: false, isDraft: false, state: "OPEN", url: "https://github.com/acme/repo/pull/7", title: "Feature" }), stderr: "" };
     if (joined.includes("pulls/7")) return { ok: true, stdout: JSON.stringify({}), stderr: "" };
     return { ok: true, stdout: "", stderr: "" };
@@ -82,4 +83,36 @@ test("rerequest accepts newer commit even while reviewer thread remains unresolv
   const { runner } = fixture({ reviews: [review("reviewer", "c".repeat(40))], threads: [thread(false, [comment("reviewer", "2025-01-01")])] });
   const result = await rerequest(pr, runner, true) as { requested: string[] };
   assert.deepEqual(result.requested, ["reviewer"]);
+});
+
+async function endRun(action: string, endArgs: string[], options: Parameters<typeof fixture>[0] = {}) {
+  const { runner, writes } = fixture({ reviews: [review("reviewer", "c".repeat(40))], ...options });
+  const started = await execute(["run", "start", "--pr", "7", "--action", action], runner) as { run: { id: string } };
+  return { end: () => execute(["run", "end", "--pr", "7", "--run", started.run.id, ...endArgs], runner), runner, writes, id: started.run.id };
+}
+
+test("run end blocks a comments run that leaves an answered reviewer without a review request", async () => {
+  const { end, writes } = await endRun("comments", ["--completion", "complete"]);
+  await assert.rejects(end, /blocked: reviewer re-request — reviewer reviewed an earlier head.*unblock requires: pr rerequest 7 --run/);
+  assert.deepEqual(writes, []);
+});
+
+test("run end accepts the reviewer once re-requested, or with a recorded skip reason", async () => {
+  const requested = await endRun("lifecycle", ["--completion", "pending"]);
+  await execute(["rerequest", "7", "--run", requested.id], requested.runner);
+  assert.equal(requested.writes.length, 1);
+  const done = await requested.end() as Record<string, unknown>;
+  assert.equal(done.reviewers_awaiting_rerequest, undefined);
+
+  const skipped = await endRun("comments", ["--completion", "complete", "--rerequest-skip", "reviewer=asked to be removed from the PR"]);
+  const result = await skipped.end() as Record<string, unknown>;
+  assert.deepEqual(result.rerequest_skips, { reviewer: "asked to be removed from the PR" });
+  await assert.rejects((await endRun("comments", ["--rerequest-skip", "reviewer"])).end, /blocked: rerequest skip/);
+});
+
+test("run end surfaces awaiting reviewers without blocking runs that cannot re-request or end blocked", async () => {
+  const ci = await (await endRun("ci", ["--completion", "complete"])).end() as Record<string, unknown>;
+  assert.deepEqual(ci.reviewers_awaiting_rerequest, ["reviewer"]);
+  const stopped = await (await endRun("comments", ["--completion", "blocked"])).end() as Record<string, unknown>;
+  assert.equal(stopped.reviewers_awaiting_rerequest, undefined);
 });
