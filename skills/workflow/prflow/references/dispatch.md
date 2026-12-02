@@ -24,7 +24,7 @@ Every `orca-ide` call passes `assertOrca`; anything else throws before it runs.
 | Find the worktree | `orca-ide worktree list --limit 1000 --json` |
 | Read sessions | `orca-ide agent list --json`, `orca-ide terminal list --worktree id:<id> --json` |
 | Launch | `orca-ide agent launch --agent pi --surface terminal --worktree id:<id> --prompt <brief> --json` |
-| Message | `orca-ide orchestration send --to <term_…> --subject <s> --body <brief> --json` for an idle Pi terminal; a chat address may not wake it |
+| Message | `orca-ide orchestration send --to <term_… or orca_session_id:…> --subject <s> --body <brief> --json`; prflow prefers the terminal handle when both are idle, and manual sends should prefer it because a chat address may not wake the session |
 | Close | `orca-ide terminal close --terminal <term_…> --json` |
 | Interrupt | `orca-ide terminal send --terminal <term_…> --text <Escape> --json`, then `orca-ide terminal wait --terminal <term_…> --for tui-idle --timeout-ms 30000 --json` |
 | Review worktree (reviewers only) | `orca-ide worktree create --repo id:<repoId> --name prflow-review-<repo>-<n> --branch prflow-review/<repo>-<n> --pr <n> --no-parent --setup run --json` (`assertReviewWorktree`), without the caller's Orca identity (`detachedEnv`); `worktree set --worktree path:<review path> --no-parent --json` if Orca still nests it (`assertWorktreeUnparent`) |
@@ -37,12 +37,18 @@ and last message come from `agent list` (`state`, `lastAssistantMessage`,
 `paneKey = <tabId>:<leafId>`. A terminal whose pane is not mounted in the
 Orca window (`orphaned: true`) lists synthetic `pty:` tab and leaf ids, so it
 joins on its `recordedPaneKey` instead. A Pi terminal with no agent row has
-state `unknown`. For an idle Pi session, prefer the matching `term_…` handle from
-`terminal list --worktree id:<id> --json`; an `orca_session_id:…` chat address may
-queue without waking the session. Verify the message was read or a turn started,
-and fall back to the matching terminal handle if not. Launches always use
-`--surface terminal` so prflow can mail, stop, and close the session. Escape is the only raw input prflow ever types; Pi ends
-its turn on it. A brief is sent only after `terminal wait` sees the prompt.
+state `unknown`. When idle terminal and chat sessions are both available,
+`chooseTarget` prefers the matching `term_…` handle from
+`terminal list --worktree id:<id> --json`; an `orca_session_id:…` address may
+queue without waking its session. For a manual chat send, record the agent's
+`state` and `updatedAt` and the terminal's `lastOutputAt` first, wait 30 seconds, then
+re-read both lists. If state remains `done`, neither timestamp advances, and a
+matching terminal is listed, send once to that terminal. Otherwise do not resend. prflow
+automatically prefers terminals but does not perform this manual readback or
+fallback. Launches always use `--surface terminal` so prflow can mail, stop, and
+close the session. Escape is the only raw input
+prflow ever types; Pi ends its turn on it. A brief is sent only after
+`terminal wait` sees the prompt.
 
 ## Briefs
 
