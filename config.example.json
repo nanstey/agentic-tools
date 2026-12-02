@@ -17,10 +17,7 @@
     "worktrees": true,
     "rails": {
       "$comment": "prflow.rails: optional tick limits. Missing keys keep their defaults (shown here).",
-      "startsPerTick": 2,
-      "maxOpen": 5,
-      "perHour": 6,
-      "perDay": 30,
+      "maxOpen": 6,
       "loopSameVersion": 3,
       "loopAcrossVersions": 8,
       "backoffBaseMinutes": 15,

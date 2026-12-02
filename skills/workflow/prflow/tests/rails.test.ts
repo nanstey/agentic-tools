@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DEFAULT_RAILS } from "../scripts/core/config.ts";
-import { backoffMs, canTransition, capWindow, checkStart, HOUR_MS, leaseExpired, MINUTE_MS, type DispatchState, type StartCounts } from "../scripts/core/rails.ts";
+import { backoffMs, canTransition, capWindow, checkStart, leaseExpired, MINUTE_MS, type DispatchState, type StartCounts } from "../scripts/core/rails.ts";
 
-const zero: StartCounts = { thisTick: 0, open: 0, lastHour: 0, lastDay: 0, sameVersion: 0, acrossVersions: 0 };
+const zero: StartCounts = { open: 0, sameVersion: 0, acrossVersions: 0 };
 
 describe("checkStart", () => {
   it("allows a start under every limit", () => {
@@ -11,16 +11,21 @@ describe("checkStart", () => {
   });
 
   const caps: [keyof StartCounts, string, number][] = [
-    ["thisTick", "startsPerTick", DEFAULT_RAILS.startsPerTick],
     ["open", "maxOpen", DEFAULT_RAILS.maxOpen],
-    ["lastHour", "perHour", DEFAULT_RAILS.perHour],
-    ["lastDay", "perDay", DEFAULT_RAILS.perDay],
   ];
   for (const [field, cap, limit] of caps)
     it(`defers at the ${cap} cap and not below it`, () => {
       assert.deepEqual(checkStart(DEFAULT_RAILS, { ...zero, [field]: limit - 1 }), { ok: true });
       assert.deepEqual(checkStart(DEFAULT_RAILS, { ...zero, [field]: limit }), { ok: false, rail: "cap", cap, limit });
     });
+
+  it("lets sessionless starts past full caps", () => {
+    const full = { ...zero, open: DEFAULT_RAILS.maxOpen };
+    assert.equal(checkStart(DEFAULT_RAILS, full).ok, false);
+    assert.deepEqual(checkStart(DEFAULT_RAILS, full, true), { ok: true });
+    const v = checkStart(DEFAULT_RAILS, { ...full, sameVersion: 3 }, true);
+    assert.equal(v.ok === false && v.rail, "loop", "the loop breaker still applies");
+  });
 
   it("trips the loop breaker at 3 starts for one version", () => {
     assert.equal(checkStart(DEFAULT_RAILS, { ...zero, sameVersion: 2, acrossVersions: 2 }).ok, true);
@@ -35,21 +40,19 @@ describe("checkStart", () => {
   });
 
   it("prefers the loop breaker over a full cap", () => {
-    const v = checkStart(DEFAULT_RAILS, { ...zero, thisTick: 9, sameVersion: 3 });
+    const v = checkStart(DEFAULT_RAILS, { ...zero, open: 9, sameVersion: 3 });
     assert.equal(v.ok === false && v.rail, "loop");
   });
 
   it("uses configured limits", () => {
-    assert.equal(checkStart({ ...DEFAULT_RAILS, perHour: 1 }, { ...zero, lastHour: 1 }).ok, false);
+    assert.equal(checkStart({ ...DEFAULT_RAILS, maxOpen: 1 }, { ...zero, open: 1 }).ok, false);
   });
 });
 
 describe("capWindow", () => {
-  it("announces hour and day caps once per window and per-tick caps once per tick", () => {
-    const t = Date.parse("2026-01-12T17:10:00Z");
-    assert.equal(capWindow("perHour", t, 5), capWindow("perHour", t + 40 * MINUTE_MS, 6));
-    assert.notEqual(capWindow("perHour", t, 5), capWindow("perHour", t + HOUR_MS, 5));
-    assert.notEqual(capWindow("startsPerTick", t, 5), capWindow("startsPerTick", t, 6));
+  it("announces the open cap once per tick", () => {
+    assert.equal(capWindow("maxOpen", 5), capWindow("maxOpen", 5));
+    assert.notEqual(capWindow("maxOpen", 5), capWindow("maxOpen", 6));
   });
 });
 

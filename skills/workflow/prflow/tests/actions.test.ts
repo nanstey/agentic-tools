@@ -128,18 +128,15 @@ describe("cleanup action", () => {
     assert.equal(s.dispatch(1)?.state, "failed");
   });
 
-  it("respects the per-tick start cap across actions", async () => {
+  it("archives past full start caps, since a cleanup starts no Pi session", async () => {
     const s = tempStore();
     const w = world({
       worktrees: [wtRow("/w/a", 5), wtRow("/w/b", 6)],
       refs: { [WT_REF]: prRef(5, "CLOSED"), [WT_REF.replace("view 5", "view 6")]: prRef(6, "MERGED") },
     });
-    const out = (await runTick(w, s, { worktrees: true, rails: { startsPerTick: 1 } })).stdout;
-    assert.deepEqual(w.effects, ["archive /w/a"]);
-    assert.match(out, /rail-tripped prflow: cap startsPerTick=1 reached/);
-    w.clock += 15 * MIN;
-    await runTick(w, s, { worktrees: true, rails: { startsPerTick: 1 } });
+    const out = (await runTick(w, s, { worktrees: true, rails: { maxOpen: 1 } })).stdout;
     assert.deepEqual(w.effects, ["archive /w/a", "archive /w/b", "delete-branch b6"]);
+    assert.doesNotMatch(out, /rail-tripped/);
   });
 });
 

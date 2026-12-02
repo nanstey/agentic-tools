@@ -111,8 +111,13 @@ describe("parseConfig", () => {
   });
 
   it("overrides single rails and keeps the other defaults", () => {
-    const cfg = parse({ accounts: [{ login: "a" }], rails: { perHour: 2, leaseMinutes: 10 } });
-    assert.deepEqual(cfg.rails, { ...DEFAULT_RAILS, perHour: 2, leaseMinutes: 10 });
+    const cfg = parse({ accounts: [{ login: "a" }], rails: { maxOpen: 2, leaseMinutes: 10 } });
+    assert.deepEqual(cfg.rails, { ...DEFAULT_RAILS, maxOpen: 2, leaseMinutes: 10 });
+  });
+
+  it("ignores the removed startsPerTick, perHour, and perDay rails", () => {
+    const cfg = parse({ accounts: [{ login: "a" }], rails: { startsPerTick: 6, perHour: 12, perDay: 100000, maxOpen: 7 } });
+    assert.deepEqual(cfg.rails, { ...DEFAULT_RAILS, maxOpen: 7 });
   });
 
   const bad: [string, unknown, RegExp][] = [
@@ -130,8 +135,8 @@ describe("parseConfig", () => {
     ["shared owner", { accounts: [{ login: "a", owners: ["O"] }, { login: "b", owners: ["o"] }] }, /owner o is assigned to both a and b/],
     ["rails not object", { accounts: [{ login: "a" }], rails: [] }, /rails must be an object/],
     ["unknown rail", { accounts: [{ login: "a" }], rails: { turbo: 1 } }, /rails: unknown key "turbo"/],
-    ["zero rail", { accounts: [{ login: "a" }], rails: { perDay: 0 } }, /rails\.perDay must be an integer/],
-    ["fractional rail", { accounts: [{ login: "a" }], rails: { perDay: 1.5 } }, /rails\.perDay/],
+    ["zero rail", { accounts: [{ login: "a" }], rails: { maxOpen: 0 } }, /rails\.maxOpen must be an integer/],
+    ["fractional rail", { accounts: [{ login: "a" }], rails: { maxOpen: 1.5 } }, /rails\.maxOpen/],
     ["actions not object", { accounts: [{ login: "a" }], actions: true }, /actions must be an object/],
     ["unknown action key", { accounts: [{ login: "a" }], actions: { merge: true } }, /actions: unknown key "merge"/],
     ["dryRun not boolean", { accounts: [{ login: "a" }], actions: { dryRun: "no" } }, /actions\.dryRun must be a boolean/],

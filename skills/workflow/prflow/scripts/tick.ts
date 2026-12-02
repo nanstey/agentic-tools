@@ -238,7 +238,7 @@ export async function tick(
     const items = plan(result);
     store.upsertItems(items, now);
     store.setMeta(META.lastScanAt, String(now));
-    const ctx: TickContext = { now, tickId: runId, rails: cfg.rails, starts: 0 };
+    const ctx: TickContext = { now, tickId: runId, rails: cfg.rails };
     if (hooks.monitor) await hooks.monitor(ctx, result, items, opts);
     reconcile(store, ctx, hooks.verify?.(result));
     if (hooks.act) await hooks.act(ctx, result, items, opts);

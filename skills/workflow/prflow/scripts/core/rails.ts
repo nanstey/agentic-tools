@@ -1,5 +1,5 @@
 /**
- * Rails for `prflow tick`: caps, loop breaker, backoff, leases, and the dispatch
+ * Rails for `prflow tick`: the open cap, loop breaker, backoff, leases, and the dispatch
  * state machine. Pure; the store supplies counts and the clock.
  */
 import type { Rails } from "./config.ts";
@@ -30,21 +30,25 @@ export const HOUR_MS = 60 * 60 * 1000;
 export const DAY_MS = 24 * HOUR_MS;
 export const MINUTE_MS = 60 * 1000;
 
-/** Start counts the caps and loop breaker look at. */
+/** Start counts the open cap and loop breaker look at. */
 export interface StartCounts {
-  /** Starts already made in this tick. */
-  thisTick: number;
-  /** Dispatches currently open. */
+  /** Session dispatches currently open (sessionless kinds excluded). */
   open: number;
-  lastHour: number;
-  lastDay: number;
   /** Starts for this item and version in the last 24 hours. */
   sameVersion: number;
   /** Starts for this item across all versions in the last 24 hours. */
   acrossVersions: number;
 }
 
-export type Cap = "startsPerTick" | "maxOpen" | "perHour" | "perDay";
+export type Cap = "maxOpen";
+
+/**
+ * Dispatch kinds that start no Pi session: `cleanup` archives a worktree and
+ * `unblock` moves a board card. They skip `maxOpen` and do not count toward
+ * it; dedup, retries, pauses, and the loop breaker still apply.
+ */
+export const SESSIONLESS_KINDS: readonly string[] = ["cleanup", "unblock"];
+export const isSessionless = (kind: string): boolean => SESSIONLESS_KINDS.includes(kind);
 
 export type RailVerdict =
   | { ok: true }
@@ -53,26 +57,22 @@ export type RailVerdict =
   /** Loop breaker: pause the item. */
   | { ok: false; rail: "loop"; reason: string };
 
-/** Decide whether one more start is allowed. The loop breaker wins over caps. */
-export function checkStart(r: Rails, c: StartCounts): RailVerdict {
+/**
+ * Decide whether one more start is allowed. The loop breaker wins over the cap;
+ * `sessionless` starts skip the cap.
+ */
+export function checkStart(r: Rails, c: StartCounts, sessionless = false): RailVerdict {
   if (c.sameVersion >= r.loopSameVersion)
     return { ok: false, rail: "loop", reason: `${c.sameVersion} starts for this version in 24h (limit ${r.loopSameVersion})` };
   if (c.acrossVersions >= r.loopAcrossVersions)
     return { ok: false, rail: "loop", reason: `${c.acrossVersions} starts across versions in 24h (limit ${r.loopAcrossVersions})` };
-  const caps: [Cap, number, number][] = [
-    ["startsPerTick", c.thisTick, r.startsPerTick],
-    ["maxOpen", c.open, r.maxOpen],
-    ["perHour", c.lastHour, r.perHour],
-    ["perDay", c.lastDay, r.perDay],
-  ];
-  for (const [cap, n, limit] of caps) if (n >= limit) return { ok: false, rail: "cap", cap, limit };
+  if (sessionless) return { ok: true };
+  if (c.open >= r.maxOpen) return { ok: false, rail: "cap", cap: "maxOpen", limit: r.maxOpen };
   return { ok: true };
 }
 
-/** Window id a cap trip is announced once per, so a full cap does not repeat every tick. */
-export function capWindow(cap: Cap, now: number, tickId: number): string {
-  if (cap === "perHour") return `${cap}:${Math.floor(now / HOUR_MS)}`;
-  if (cap === "perDay") return `${cap}:${Math.floor(now / DAY_MS)}`;
+/** Window id a cap trip is announced once per: once per tick. */
+export function capWindow(cap: Cap, tickId: number): string {
   return `${cap}:${tickId}`;
 }
 
