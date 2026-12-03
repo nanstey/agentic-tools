@@ -60,6 +60,17 @@ describe("status --sessions: planned brief delivery", () => {
     assert.deepEqual(await deliveries(waiting(), w, live(), T0 + 10 * MIN), [{ deliverable: true, why: "next tick launches a Pi session" }]);
   });
 
+  it("delivers a retry to the idle chat of an earlier attempt, and waits while that chat is busy", async () => {
+    const s = waiting();
+    s.patchDispatch(1, { sessionHandle: "orca_session_id:pi_c" }, T0);
+    const chat = (state: string) => ({ orcaSessionId: "pi_c", kind: "chat", agent: "pi", state, worktreeId: WT, paneKey: "structured:x", lastAssistantMessage: null, updatedAt: T0 });
+    const w = world({ agents: [chat("done")] });
+    assert.deepEqual(await deliveries(s, w, live(), T0 + 10 * MIN), [{ deliverable: true, why: "next tick messages Pi session orca_session_id:pi_c to restart it" }]);
+    w.agents = [chat("working")];
+    assert.deepEqual(await deliveries(s, w, live(), T0 + 60 * MIN), [{ deliverable: false, why: "earlier session orca_session_id:pi_c is a working chat prflow cannot interrupt" }]);
+    assert.deepEqual(w.effects, [], "read-only");
+  });
+
   it("launches when the worktree has no Pi session", async () => {
     assert.deepEqual(await deliveries(waiting(), world(), live(), T0), [{ deliverable: true, why: "next tick launches a Pi session" }]);
   });

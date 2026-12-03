@@ -53,7 +53,8 @@ Without a sender, prflow never mails and never interrupts:
 - An idle session it did not launch is left alone; a fresh Pi is launched in
   the worktree with the brief. The earlier attempt's own idle terminal is
   closed and replaced, as on any retry; for reviewers, so is an idle reviewer
-  prflow launched.
+  prflow launched. The earlier attempt's idle chat cannot be closed or mailed,
+  so the fresh Pi is launched beside it.
 - A busy session is waited on, never interrupted: its restart brief needs mail.
   The dispatch goes stale one lease after the busy wait.
 - There is no nudge: an idle session with the work unfinished goes stale, and
@@ -122,9 +123,11 @@ launched|working:
 planned past its lease          -> stale
 stale|failed (next tick)        -> planned again, attempts + 1, with the brief
                                    and what the last attempt left: close the
-                                   old session and launch fresh, or, after a
+                                   old terminal and launch fresh, or, after a
                                    busy session or a failed interrupt,
-                                   interrupt and restart that same session
+                                   interrupt and restart that same session;
+                                   an idle chat is restarted in place with
+                                   the restart brief, a busy chat waited on
 attempts = maxAttempts          -> abandoned, item paused
 prflow recover <id>             -> stale with 0 attempts; the next tick retries
 ```
@@ -148,6 +151,11 @@ Rules that hold throughout:
   and never while it is busy (including `unknown`): the retry waits
   `busyWaitMinutes`, then interrupts and restarts it in place.
   If closing fails, the attempt fails rather than launching a second session.
+- A chat is never closed or interrupted. When an earlier attempt used a chat
+  (for example, the structured worker that opened the PR), the retry messages
+  that same chat with the `restart` brief once it is idle, whether the earlier
+  brief arrived or its send failed; while it is busy the retry waits and goes
+  stale one lease later.
 - No worktree, or several matches: `needs-decision` once per item version.
 - `ci` and `behind` briefs wait for running checks to finish.
 - Caps, the loop breaker, pauses, and legacy dedupe apply through

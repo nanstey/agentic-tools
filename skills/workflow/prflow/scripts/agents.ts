@@ -10,9 +10,11 @@
  *    After `busyWaitMinutes`, a lone busy Pi terminal is interrupted (Escape)
  *    and gets the brief in the same session, asked first for an immediate update.
  * 3. Otherwise message the idle Pi session with `orchestration send`, or launch
- *    a fresh Pi with the brief. A retry after an idle or closed session closes
- *    it and launches fresh; a retry after a session that stayed busy
- *    interrupts and reuses it. Both carry what the attempt left behind.
+ *    a fresh Pi with the brief. A retry after an idle terminal or a closed
+ *    session closes it and launches fresh; a retry after a session that stayed
+ *    busy interrupts and reuses it; a retry after an idle chat (which prflow
+ *    cannot close) restarts that chat in place. All carry what the attempt
+ *    left behind.
  * The dispatch row and an event are written before every side effect.
  *
  * Monitor (before reconcile), per open agent dispatch:
@@ -177,12 +179,17 @@ export interface TargetOptions {
   canMail?: boolean;
 }
 
+/** Restart reason for a retry in the idle chat an earlier attempt used. */
+export const CHAT_RETRY = "an earlier attempt of this dispatch did not finish (its brief may never have arrived), and prflow cannot close a chat, so it restarts the work here";
+
 /** Why a run without Orca mail cannot message or restart a session. */
 export const NO_MAIL = "this run has no Orca sender (neither an Orca terminal nor an Orca chat)";
 
 /**
  * Pick the target. `prior` is the session of an earlier attempt: closed and
- * replaced, or, with `reuse`, interrupted if busy and restarted in place. Any
+ * replaced, or, with `reuse`, interrupted if busy and restarted in place. A
+ * chat `prior` is never closed or interrupted: restarted in place when idle,
+ * else waited on. Any
  * other busy Pi session blocks the start until `busyWaitMs`, then a lone busy
  * Pi terminal is interrupted and restarted with the brief. Without Orca mail
  * (`canMail: false`) a message becomes a fresh launch (closing only the
@@ -212,7 +219,12 @@ function pickTarget(sessions: PiSession[], prior: string | null, o: TargetOption
     if (old) return { do: "wait", why: `${why}, and the earlier session ${old.handle} is still open` };
     return { do: "interrupt", session: first, restart: `this session was ${first.state} for ${Math.round(waited / MINUTE_MS)}m (limit ${limitText}) while a brief waited, so prflow stopped its turn` };
   }
-  if (old && old.kind !== "terminal") return { do: "wait", why: `earlier session ${old.handle} is a chat prflow cannot ${o.reuse ? "interrupt" : "close"}` };
+  // prflow can neither close nor interrupt a chat. An idle one is restarted in
+  // place, like a reused terminal; a busy one is waited on until the lease ends.
+  if (old && old.kind !== "terminal")
+    return isBusy(old)
+      ? { do: "wait", why: `earlier session ${old.handle} is a ${old.state} chat prflow cannot interrupt` }
+      : { do: "message", session: old, restart: CHAT_RETRY };
   // A busy session is never closed: wait, then interrupt and restart it in place.
   if (!o.reuse && old && isBusy(old)) {
     if (waited < limit) return { do: "wait", why: `earlier session ${old.handle} is ${old.state} again` };

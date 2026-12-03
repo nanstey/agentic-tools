@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { makeAct, makeVerify } from "../scripts/actions.ts";
 import { parsePr } from "../scripts/adapters/gh.ts";
 import { authorTriggers } from "../scripts/core/classify.ts";
-import { chooseTarget, loadTemplates, makeAgentFlow } from "../scripts/agents.ts";
+import { CHAT_RETRY, chooseTarget, loadTemplates, makeAgentFlow } from "../scripts/agents.ts";
 import { pause, recover } from "../scripts/commands.ts";
 import { SKILL_DIR } from "../scripts/config.ts";
 import type { Config } from "../scripts/core/config.ts";
@@ -225,6 +225,14 @@ describe("agent dispatch: live", () => {
     assert.equal(chooseTarget([s("working")], null, { waitedMs: 45 * M, busyWaitMs: 45 * M }).do, "interrupt");
     assert.equal(chooseTarget([s("working"), { ...s("working"), handle: "term_b" }], null, { waitedMs: 99 * M, busyWaitMs: 45 * M }).do, "wait");
     assert.equal(chooseTarget([{ ...s("working"), kind: "chat" }], null, { waitedMs: 99 * M, busyWaitMs: 45 * M }).do, "wait");
+    // An earlier attempt's chat is never closed or interrupted: restarted in place when idle, else waited on.
+    const oldChat = { ...s("done"), handle: "orca_session_id:c", kind: "chat" as const };
+    assert.deepEqual(chooseTarget([oldChat], "orca_session_id:c"), { do: "message", session: oldChat, restart: CHAT_RETRY });
+    assert.deepEqual(chooseTarget([oldChat], "orca_session_id:c", { reuse: true, busyWaitMs: 45 * M }), { do: "message", session: oldChat, restart: CHAT_RETRY });
+    for (const st of ["working", "unknown"] as const) {
+      const busyChat = { ...oldChat, state: st };
+      assert.deepEqual(chooseTarget([busyChat], "orca_session_id:c", { waitedMs: 99 * M, busyWaitMs: 45 * M }), { do: "wait", why: `earlier session orca_session_id:c is a ${st} chat prflow cannot interrupt` });
+    }
     // Reuse: the earlier session is interrupted if busy, messaged with the restart brief if idle.
     assert.equal(chooseTarget([s("working")], "term_a", { reuse: true, busyWaitMs: 45 * M }).do, "interrupt");
     assert.deepEqual(chooseTarget([s("done")], "term_a", { reuse: true, busyWaitMs: 45 * M }), { do: "message", session: s("done"), restart: "the previous attempt ran past the 45m limit" });
@@ -240,6 +248,8 @@ describe("agent dispatch: live", () => {
     // The earlier attempt's own idle terminal is replaced, as with mail.
     assert.deepEqual(chooseTarget([s("done")], "term_a", noMail), { do: "launch", close: s("done") });
     assert.deepEqual(chooseTarget([s("done")], "term_a", { ...noMail, reuse: true }), { do: "launch", close: s("done") });
+    // An earlier attempt's idle chat cannot be closed or mailed: launch beside it.
+    assert.deepEqual(chooseTarget([{ ...s("done"), handle: "orca_session_id:c", kind: "chat" }], "orca_session_id:c", noMail), { do: "launch", close: null });
     // A busy session is never interrupted: its restart brief needs mail.
     const wait = chooseTarget([s("working")], null, { ...noMail, waitedMs: 99 * M });
     assert.equal(wait.do, "wait");
@@ -498,6 +508,42 @@ describe("agent dispatch: live", () => {
     await runTick(w, s, { live: true });
     assert.equal(s.dispatch(1)?.state, "launched");
     assert.equal(s.dispatch(1)?.attempts, 2);
+  });
+
+  it("retries a failed send in the same idle chat with the restart brief, never closing or waiting on it", async () => {
+    // Attempt 1 of a behind dispatch: the earlier structured worker is an idle chat and the send errors.
+    const chat = (state: string) => ({ orcaSessionId: "pi_c", kind: "chat", agent: "pi", state, worktreeId: WT, paneKey: "structured:x", lastAssistantMessage: "opened the PR", updatedAt: T0 - 60 * MIN });
+    const { w, s } = setup(BEHIND_PR, { agents: [chat("done")], orcaFails: { send: "no_active_sender_terminal" } });
+    const out = (await runTick(w, s, { live: true })).stdout;
+    assert.match(out, /action-failed Acme\/x#1 behind #1: orca-ide orchestration send: no_active_sender_terminal/);
+    assert.equal(s.dispatch(1)?.state, "failed");
+    assert.equal(s.dispatch(1)?.sessionHandle, "orca_session_id:pi_c");
+
+    // Attempt 2: the chat is still idle, so it gets the restart brief in place.
+    w.orcaFails = {};
+    w.clock += 15 * MIN;
+    const out2 = (await runTick(w, s, { live: true })).stdout;
+    assert.match(out2, /dispatched Acme\/x#1 behind #1: brief behind v\d+: message Pi session orca_session_id:pi_c in \/w\/x1 to restart it/);
+    assert.deepEqual(w.effects, ["send orca_session_id:pi_c", "send orca_session_id:pi_c"]);
+    assert.match(w.sent[1] ?? "", /prflow is restarting work on Acme\/x#1 in this session: an earlier attempt of this dispatch did not finish/);
+    assert.match(w.sent[1] ?? "", /# .*Acme\/x#1/);
+    assert.equal(s.dispatch(1)?.state, "launched");
+    assert.equal(s.dispatch(1)?.attempts, 2);
+    assert.equal(s.dispatch(1)?.sessionHandle, "orca_session_id:pi_c");
+  });
+
+  it("waits on a busy chat from an earlier attempt and never interrupts or closes it", async () => {
+    const chat = (state: string) => ({ orcaSessionId: "pi_c", kind: "chat", agent: "pi", state, worktreeId: WT, paneKey: "structured:x", lastAssistantMessage: null, updatedAt: T0 - 60 * MIN });
+    const { w, s } = setup(BEHIND_PR, { agents: [chat("done")], orcaFails: { send: "offline" } });
+    await runTick(w, s, { live: true });
+    w.orcaFails = {};
+    w.agents = [chat("working")];
+    for (let i = 0; i < 6; i++) {
+      w.clock += 15 * MIN;
+      await runTick(w, s, { live: true });
+    }
+    assert.deepEqual(w.effects, ["send orca_session_id:pi_c"]);
+    assert.match(events(s).join("\n"), /wait: earlier session orca_session_id:pi_c is a working chat prflow cannot interrupt/);
   });
 
   it("does not launch a second session when closing the old one fails", async () => {
