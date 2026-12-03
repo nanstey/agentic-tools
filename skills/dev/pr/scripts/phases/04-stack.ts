@@ -72,7 +72,7 @@ export async function probe(runner: CommandRunner, repoOverride?: string): Promi
   if (!extension) return { tier: "T2", extension, feature: true };
   const cli = await runner("gh", ["stack", "view", "--json"], process.env);
   if (!cli.ok && cli.exitCode === 9) return { tier: "T2", extension: true, feature: true };
-  if (!cli.ok) failedStack(cli, "gh stack view --json");
+  if (!cli.ok && cli.exitCode !== 2) failedStack(cli, "gh stack view --json");
   await preflight(runner);
   return { tier: "T1", extension: true, feature: true };
 }
