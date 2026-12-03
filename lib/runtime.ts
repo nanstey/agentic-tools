@@ -23,6 +23,16 @@ export function run(cmd: string, args: string[], env: NodeJS.ProcessEnv, cwd: st
   });
 }
 
+/**
+ * The Orca CLI to run. Inside Orca (terminals, chats, bot chats) Orca sets
+ * `ORCA_CLI_COMMAND` to a shim that runs the running app's own launcher; only
+ * that binary lets Orca identify a chat caller. Elsewhere `orca-ide` from
+ * `PATH`, never bare `orca` (the GNOME screen reader on some desktops).
+ */
+export function orcaCli(env: NodeJS.ProcessEnv = process.env): string {
+  return env.ORCA_CLI_COMMAND?.trim() || "orca-ide";
+}
+
 export function withoutTokens(): NodeJS.ProcessEnv {
   const env = { ...process.env };
   delete env.GH_TOKEN;

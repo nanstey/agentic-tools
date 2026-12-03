@@ -1,13 +1,14 @@
 /**
- * Orca adapter: parsing and the exact `orca-ide` calls prflow may make.
+ * Orca adapter: parsing and the exact Orca CLI calls prflow may make. The
+ * binary is `$ORCA_CLI_COMMAND`, else `orca-ide` (`orcaCli`, `lib/runtime.ts`).
  *
  * Reads: `worktree list`, `agent list`, `terminal list`. Writes: archive a
  * worktree, create a review worktree for one PR (without the caller's Orca
  * identity, see `detachedEnv`), update its status, display name, or linked
  * PR, or drop a stray parent (review worktrees only), launch Pi
  * in an existing worktree, mail a running agent with `orchestration send`
- * (never `terminal send`; from a chat run it names the chat's own session as
- * the sender, see `orcaSender`), and close an idle prflow-launched terminal.
+ * (never `terminal send`, never `--from`: Orca identifies the terminal or chat
+ * caller from its environment, see `orcaSender`), and close an idle prflow-launched terminal.
  * `assertOrca` rejects every other call.
  */
 
@@ -427,35 +428,34 @@ export const launchArgs = (worktreeId: string, prompt: string): string[] => [
   "agent", "launch", "--agent", "pi", "--surface", "terminal", "--worktree", `id:${worktreeId}`, "--prompt", prompt, "--json",
 ];
 /**
- * Orca mail to a running agent. Never `terminal send`. `from` is the caller's
- * own chat (`orca_session_id:<id>`, see `orcaSender`); omitted in a terminal,
- * where Orca reads the sender from `ORCA_TERMINAL_HANDLE`.
+ * Orca mail to a running agent. Never `terminal send`, never `--from`: Orca
+ * identifies the sender from the caller's environment (`ORCA_TERMINAL_HANDLE`
+ * in a terminal, `ORCA_AGENT_SESSION_ID` and its spawn token in a chat). A chat
+ * cannot be named with `--from` (`session_caller_chat_not_declarable`), and the
+ * chat is identified only through Orca's own CLI (`$ORCA_CLI_COMMAND`, see
+ * `orcaCli` in `lib/runtime.ts`).
  */
-export const sendArgs = (to: string, subject: string, body: string, from?: string | null): string[] => [
-  "orchestration", "send", "--to", to, "--subject", subject, "--body", body, ...(from ? ["--from", from] : []), "--json",
+export const sendArgs = (to: string, subject: string, body: string): string[] => [
+  "orchestration", "send", "--to", to, "--subject", subject, "--body", body, "--json",
 ];
 
 /**
- * Who prflow mails as, from the caller's environment:
- * - `terminal`: a live Orca terminal (`ORCA_TERMINAL_HANDLE=term_...`); Orca
- *   reads the sender itself.
- * - `chat`: an Orca chat, such as a bot chat or its scheduled automation run
- *   (no `term_` handle, `ORCA_AGENT_SESSION_ID` set). Orca needs
- *   `--from orca_session_id:<own id>`; it accepts a chat id only when it is the
- *   caller's own (`session_caller_chat_not_declarable` otherwise), so prflow
- *   can never send as another session. Never another pane's terminal handle.
- * - `none`: no Orca identity (a plain shell or timer). prflow cannot mail, so
- *   it launches a fresh Pi instead of messaging an idle one (`chooseTarget`).
+ * Who prflow mails as, from the caller's environment. Orca reads the sender
+ * itself in both mailing kinds; this only says whether mail can work:
+ * - `terminal`: a live Orca terminal (`ORCA_TERMINAL_HANDLE=term_...`).
+ * - `chat`: an Orca chat, such as a bot chat, its scheduled automation run, or
+ *   a chat worker (no `term_` handle, `ORCA_AGENT_SESSION_ID` set).
+ * - `none`: no Orca identity (a plain shell, timer, or automation precheck).
+ *   prflow cannot mail, so it launches a fresh Pi instead of messaging an idle
+ *   one (`chooseTarget`), with no nudges and no interrupt.
  */
-export type OrcaSender = { kind: "terminal" } | { kind: "chat"; from: string } | { kind: "none" };
+export type OrcaSender = { kind: "terminal" } | { kind: "chat" } | { kind: "none" };
 
 const SESSION_ID = /^[A-Za-z0-9_-]+$/;
-const CHAT_SENDER = /^orca_session_id:[A-Za-z0-9_-]+$/;
 
 export function orcaSender(env: NodeJS.ProcessEnv): OrcaSender {
   if (TERMINAL.test(env.ORCA_TERMINAL_HANDLE ?? "")) return { kind: "terminal" };
-  const id = env.ORCA_AGENT_SESSION_ID ?? "";
-  return SESSION_ID.test(id) ? { kind: "chat", from: `orca_session_id:${id}` } : { kind: "none" };
+  return SESSION_ID.test(env.ORCA_AGENT_SESSION_ID ?? "") ? { kind: "chat" } : { kind: "none" };
 }
 /** Close one terminal pane that prflow dispatched to. */
 export const closeArgs = (handle: string): string[] => ["terminal", "close", "--terminal", handle, "--json"];
@@ -576,8 +576,6 @@ export function assertOrca(args: readonly string[]): void {
     (args.length === 5 && safePath(wt) && same(args, terminalListArgs(wt))) ||
     (args.length === 11 && safePath(wt) && typeof args[9] === "string" && args[9].length > 0 && same(args, launchArgs(wt, args[9]))) ||
     (args.length === 9 && ADDRESS.test(args[3] ?? "") && !!args[5] && !!args[7] && same(args, sendArgs(args[3] ?? "", args[5] ?? "", args[7] ?? ""))) ||
-    (args.length === 11 && ADDRESS.test(args[3] ?? "") && CHAT_SENDER.test(args[9] ?? "") && args[9] !== args[3] && !!args[5] && !!args[7] &&
-      same(args, sendArgs(args[3] ?? "", args[5] ?? "", args[7] ?? "", args[9] ?? ""))) ||
     (args.length === 5 && TERMINAL.test(args[3] ?? "") && same(args, closeArgs(args[3] ?? ""))) ||
     (args.length === 7 && TERMINAL.test(args[3] ?? "") && same(args, interruptArgs(args[3] ?? ""))) ||
     (args.length === 9 && TERMINAL.test(args[3] ?? "") && same(args, waitIdleArgs(args[3] ?? "")));

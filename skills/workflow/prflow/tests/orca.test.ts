@@ -42,19 +42,18 @@ import {
 const WT = "repo1::/w/x";
 
 describe("orcaSender", () => {
-  it("mails as the terminal in an Orca terminal, as the chat's own session in an Orca chat, else not at all", () => {
+  it("mails from an Orca terminal or an Orca chat, else not at all", () => {
     assert.deepEqual(orcaSender({ ORCA_TERMINAL_HANDLE: "term_abc", ORCA_AGENT_SESSION_ID: "s1" }), { kind: "terminal" });
     // A bot chat or its scheduled automation run: no terminal handle, only its session id.
-    assert.deepEqual(orcaSender({ ORCA_AGENT_SESSION_ID: "696d1d83-705f" }), { kind: "chat", from: "orca_session_id:696d1d83-705f" });
+    assert.deepEqual(orcaSender({ ORCA_AGENT_SESSION_ID: "696d1d83-705f" }), { kind: "chat" });
     // A chat worker's pseudo-handle is not a terminal Orca can resolve.
-    assert.deepEqual(orcaSender({ ORCA_TERMINAL_HANDLE: "structworker_1", ORCA_AGENT_SESSION_ID: "s1" }), { kind: "chat", from: "orca_session_id:s1" });
+    assert.deepEqual(orcaSender({ ORCA_TERMINAL_HANDLE: "structworker_1", ORCA_AGENT_SESSION_ID: "s1" }), { kind: "chat" });
     assert.deepEqual(orcaSender({}), { kind: "none" });
     assert.deepEqual(orcaSender({ ORCA_AGENT_SESSION_ID: "a b" }), { kind: "none" });
   });
 
-  it("puts the chat sender after the body", () => {
-    assert.deepEqual(sendArgs("term_a", "s", "b", "orca_session_id:c1"), ["orchestration", "send", "--to", "term_a", "--subject", "s", "--body", "b", "--from", "orca_session_id:c1", "--json"]);
-    assert.deepEqual(sendArgs("term_a", "s", "b", null), sendArgs("term_a", "s", "b"));
+  it("never names a sender: Orca identifies the terminal or chat caller from its environment", () => {
+    assert.deepEqual(sendArgs("orca_session_id:c1", "s", "b"), ["orchestration", "send", "--to", "orca_session_id:c1", "--subject", "s", "--body", "b", "--json"]);
   });
 });
 
@@ -67,8 +66,6 @@ describe("assertOrca", () => {
       launchArgs(WT, "brief"),
       sendArgs("term_abc-1", "s", "b"),
       sendArgs("orca_session_id:pi_1", "s", "b"),
-      sendArgs("term_abc-1", "s", "b", "orca_session_id:bot-chat_1"),
-      sendArgs("orca_session_id:pi_1", "s", "b", "orca_session_id:bot-chat_1"),
       closeArgs("term_abc"),
       interruptArgs("term_abc"),
       waitIdleArgs("term_abc"),
@@ -180,12 +177,9 @@ describe("assertOrca", () => {
       sendArgs("run:1", "s", "b"),
       sendArgs("term_a", "", "b"),
       [...sendArgs("term_a", "s", "b"), "--type", "worker_done"],
-      // A sender is only the caller's own chat: never a terminal handle (another pane's mailbox), never the recipient.
-      sendArgs("term_a", "s", "b", "term_other"),
-      sendArgs("term_a", "s", "b", "structworker_1"),
-      sendArgs("orca_session_id:pi_1", "s", "b", "orca_session_id:pi_1"),
-      sendArgs("term_a", "s", "b", "orca_session_id:"),
-      [...sendArgs("term_a", "s", "b", "orca_session_id:c1"), "--type", "worker_done"],
+      // Never a declared sender: Orca refuses a named chat (session_caller_chat_not_declarable), and a terminal handle is another pane's mailbox.
+      ["orchestration", "send", "--to", "term_a", "--subject", "s", "--body", "b", "--from", "orca_session_id:c1", "--json"],
+      ["orchestration", "send", "--to", "term_a", "--subject", "s", "--body", "b", "--from", "term_other", "--json"],
       closeArgs("orca_session_id:pi_1"),
       ["terminal", "close", "--worktree", `id:${WT}`, "--all", "--json"],
       ["automations", "list", "--json"],

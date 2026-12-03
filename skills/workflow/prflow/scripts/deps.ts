@@ -1,4 +1,4 @@
-import { defaultStateDir, run as runProcess, withoutTokens } from "../../../../lib/runtime.ts";
+import { defaultStateDir, orcaCli, run as runProcess, withoutTokens } from "../../../../lib/runtime.ts";
 import { blockedStatePath, clearBlocked, readBlocked } from "../../../../lib/blocked.ts";
 import type { CmdResult } from "../../../../lib/runtime.ts";
 import { assertReadOnly } from "./adapters/gh.ts";
@@ -78,10 +78,15 @@ function ghAccess() {
 export function realDeps(): RealDeps {
   const { whoami, envFor, gh } = ghAccess();
 
-  /** Every `orca-ide` call passes the Orca allowlist first. `orca-ide`, never bare `orca` (the GNOME screen reader on some desktops). */
+  /**
+   * Every Orca call passes the Orca allowlist first. The binary is
+   * `$ORCA_CLI_COMMAND` when Orca set it, else `orca-ide` (`orcaCli`): only
+   * Orca's own shim lets it identify a chat caller.
+   */
+  const orcaBin = orcaCli(process.env);
   const orca = (args: string[]) => {
     assertOrca(args);
-    return run("orca-ide", args, process.env);
+    return run(orcaBin, args, process.env);
   };
   /** Who Orca mail comes from: this terminal, this chat (bot chats and their automation runs), or nobody. */
   const sender = orcaSender(process.env);
@@ -106,13 +111,13 @@ export function realDeps(): RealDeps {
     canMail: sender.kind !== "none",
     async sendToAgent(handle, subject, body) {
       if (sender.kind === "none") return { ok: false, stdout: "", stderr: "no Orca sender: this run is in neither an Orca terminal (ORCA_TERMINAL_HANDLE) nor an Orca chat (ORCA_AGENT_SESSION_ID)" };
-      return orca(sendArgs(handle, subject, body, sender.kind === "chat" ? sender.from : null));
+      return orca(sendArgs(handle, subject, body));
     },
     closeTerminal: (handle) => orca(closeArgs(handle)),
     interruptTerminal: (handle) => orca(interruptArgs(handle)),
     waitIdle: (handle) => orca(waitIdleArgs(handle)),
     // Without the caller's Orca identity: a create from a bot chat otherwise lands under the bot's folder despite --no-parent.
-    createReviewWorktree(repoId, slug, pr) { const args = reviewWorktreeArgs(repoId, slug, pr); assertOrca(args); return run("orca-ide", args, detachedEnv(process.env)); },
+    createReviewWorktree(repoId, slug, pr) { const args = reviewWorktreeArgs(repoId, slug, pr); assertOrca(args); return run(orcaBin, args, detachedEnv(process.env)); },
     async unparentReviewWorktree(path, branch) { if (!isReviewBranch(branch)) throw new Error("prflow: review unparent requires a prflow-review branch"); const args = worktreeUnparentArgs(path); assertWorktreeUnparent(args, path); return orca(args); },
     async reviewFetch(path, number, branch) { if (!isReviewBranch(branch)) throw new Error("prflow: review fetch requires a prflow-review branch"); const args = reviewFetchArgs(path, number); assertReviewFetch(args); return run("git", args, process.env); },
     async reviewReset(path, sha, branch) { if (!isReviewBranch(branch)) throw new Error("prflow: review reset requires a prflow-review branch"); const args = reviewResetArgs(path, sha); assertReviewReset(args); return run("git", args, process.env); },

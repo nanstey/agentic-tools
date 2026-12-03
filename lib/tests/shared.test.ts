@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { accountFor, isUnscoped, type Account } from "../accounts.ts";
 import { configPaths, parseSharedConfig, REPO_ROOT, toolSection } from "../config.ts";
-import { defaultConfigDir, defaultStateDir, pidAlive, readOrNull, withoutTokens } from "../runtime.ts";
+import { defaultConfigDir, defaultStateDir, orcaCli, pidAlive, readOrNull, withoutTokens } from "../runtime.ts";
 
 const account = (login: string, owners: string[] = [], repos: string[] = []): Account => ({ login, owners, repos });
 
@@ -47,4 +47,10 @@ test("shared runtime helpers preserve token removal and ENOENT behavior", () => 
   delete process.env.GITHUB_TOKEN;
   assert.equal(readOrNull("/definitely/missing/shared-runtime-file"), null);
   assert.equal(pidAlive(process.pid), true);
+});
+
+test("orcaCli runs Orca's own CLI shim when Orca set one, else orca-ide", () => {
+  assert.equal(orcaCli({ ORCA_CLI_COMMAND: "/home/u/.config/orca/linux-orca-cli-shim/orca" }), "/home/u/.config/orca/linux-orca-cli-shim/orca");
+  assert.equal(orcaCli({}), "orca-ide");
+  assert.equal(orcaCli({ ORCA_CLI_COMMAND: "  " }), "orca-ide");
 });

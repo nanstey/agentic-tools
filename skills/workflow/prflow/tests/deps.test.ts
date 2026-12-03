@@ -75,6 +75,7 @@ describe("review worktree creation environment", () => {
     chmodSync(join(bin, "orca-ide"), 0o755);
     const saved = { ...process.env };
     try {
+      delete process.env.ORCA_CLI_COMMAND;
       Object.assign(process.env, { PATH: `${bin}:${process.env.PATH}`, ORCA_TERMINAL_HANDLE: "term_bot", ORCA_AGENT_SESSION_ID: "bot-session", ORCA_WORKSPACE_ID: "folder:bot", ORCA_WORKTREE_ID: "folder:bot", ORCA_ENVIRONMENT: "local" });
       const r = await realDeps().createReviewWorktree("rid1", "x-5", 5);
       assert.equal(r.ok, true, r.stderr);
@@ -93,5 +94,71 @@ describe("review worktree creation environment", () => {
       Object.assign(process.env, saved);
       rmSync(bin, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Orca CLI binary and chat sender", () => {
+  /** A fake Orca CLI that records its env and args, at a path that is not on PATH. */
+  const fakeCli = () => {
+    const bin = mkdtempSync(join(tmpdir(), "prflow-shim-"));
+    const dump = join(bin, "seen.txt");
+    const shim = join(bin, "orca");
+    writeFileSync(shim, `#!/bin/sh\nenv > ${dump}\necho "ARGS $@" >> ${dump}\necho '{"ok":true,"result":{"message":{"id":"m1"},"worktree":{"id":"r::/w/prflow-review-x-5","path":"/w/prflow-review-x-5"}}}'\n`);
+    chmodSync(shim, 0o755);
+    return { bin, dump, shim };
+  };
+  const withEnv = async (env: Record<string, string>, fn: () => Promise<void>) => {
+    const saved = { ...process.env };
+    try {
+      for (const k of ["ORCA_CLI_COMMAND", "ORCA_TERMINAL_HANDLE", "ORCA_AGENT_SESSION_ID", "ORCA_AGENT_SESSION_SPAWN_TOKEN"]) delete process.env[k];
+      Object.assign(process.env, env);
+      await fn();
+    } finally {
+      for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+      Object.assign(process.env, saved);
+    }
+  };
+
+  it("sends from a chat through $ORCA_CLI_COMMAND with the chat's identity and no --from", async () => {
+    const { bin, dump, shim } = fakeCli();
+    try {
+      await withEnv({ ORCA_CLI_COMMAND: shim, ORCA_TERMINAL_HANDLE: "structworker_1", ORCA_AGENT_SESSION_ID: "chat-1", ORCA_AGENT_SESSION_SPAWN_TOKEN: "tok" }, async () => {
+        const deps = realDeps();
+        assert.equal(deps.canMail, true);
+        const r = await deps.sendToAgent("orca_session_id:target-1", "s", "b");
+        assert.equal(r.ok, true, r.stderr);
+        const seen = readFileSync(dump, "utf8");
+        assert.match(seen, /^ARGS orchestration send --to orca_session_id:target-1 --subject s --body b --json$/m);
+        assert.doesNotMatch(seen, /--from/);
+        assert.match(seen, /^ORCA_AGENT_SESSION_ID=chat-1$/m);
+        assert.match(seen, /^ORCA_AGENT_SESSION_SPAWN_TOKEN=tok$/m);
+      });
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  it("creates review worktrees through $ORCA_CLI_COMMAND without the caller's identity", async () => {
+    const { bin, dump, shim } = fakeCli();
+    try {
+      await withEnv({ ORCA_CLI_COMMAND: shim, ORCA_AGENT_SESSION_ID: "chat-1", ORCA_AGENT_SESSION_SPAWN_TOKEN: "tok" }, async () => {
+        const r = await realDeps().createReviewWorktree("rid1", "x-5", 5);
+        assert.equal(r.ok, true, r.stderr);
+        const seen = readFileSync(dump, "utf8");
+        assert.match(seen, /^ARGS worktree create /m);
+        assert.match(seen, new RegExp(`^ORCA_CLI_COMMAND=${shim}$`, "m"));
+        assert.doesNotMatch(seen, /ORCA_AGENT_SESSION_ID|ORCA_AGENT_SESSION_SPAWN_TOKEN/);
+      });
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  it("cannot mail without a terminal or chat identity", async () => {
+    await withEnv({}, async () => {
+      const deps = realDeps();
+      assert.equal(deps.canMail, false);
+      assert.match((await deps.sendToAgent("orca_session_id:target-1", "s", "b")).stderr, /no Orca sender/);
+    });
   });
 });

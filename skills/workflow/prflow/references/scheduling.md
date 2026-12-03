@@ -64,8 +64,8 @@ you want the state and feed.
    `node` (`command -v node`) and the skill directory, and put the
    directories of `gh`, `git`, and `orca-ide` on `PATH` in the job. Without
    `orca-ide`, pass `--no-worktrees` or every run fails with a scan error.
-   prflow runs `orca-ide`, never bare `orca`, which is the GNOME screen
-   reader on some Linux desktops.
+   prflow runs `$ORCA_CLI_COMMAND` when Orca set it, else `orca-ide`, never
+   bare `orca`, which is the GNOME screen reader on some Linux desktops.
 4. **HOME.** prflow reads config, state, and `gh` auth from the real home
    directory. If the scheduler changes `HOME`, set it back in the job or pass
    `--config` and `--state` explicitly.
@@ -173,8 +173,9 @@ skips nudges (see [Orca sender](dispatch.md#orca-sender)). So:
   precheck has side effects only through the agent run it starts.
 - Run `prflow tick` in the automation's agent run. That run is an Orca chat
   (`sessionKind: chat`), like a bot's own chat: it has `ORCA_AGENT_SESSION_ID`
-  but no terminal handle, and prflow sends as that chat with
-  `--from orca_session_id:<id>`.
+  but no terminal handle. Orca identifies the chat as the sender from its
+  environment when prflow runs Orca's own CLI (`$ORCA_CLI_COMMAND`, which Orca
+  sets in the run); prflow passes no `--from`.
 - Watch prints nothing when nothing changed, but a precheck must exit non-zero
   to skip. Wrap it so empty stdout exits 1 and a failure becomes output.
 

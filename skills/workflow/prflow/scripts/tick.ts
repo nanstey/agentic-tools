@@ -41,8 +41,8 @@ export interface TickDeps extends Deps {
   /** `orca-ide agent launch --agent pi --surface terminal --worktree id:<worktreeId> --prompt <brief> --json`. */
   launchPi(worktreeId: string, prompt: string): Promise<CmdResult>;
   /**
-   * `orca-ide orchestration send --to <handle> --subject <s> --body <b> [--from orca_session_id:<own chat>] --json`;
-   * never `terminal send`.
+   * `orca-ide orchestration send --to <handle> --subject <s> --body <b> --json`
+   * (run as `$ORCA_CLI_COMMAND` when set); never `terminal send`, never `--from`.
    */
   sendToAgent(handle: string, subject: string, body: string): Promise<CmdResult>;
   /**
