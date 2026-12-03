@@ -169,15 +169,34 @@ export interface TargetOptions {
   waitedMs?: number;
   /** `busyWaitMinutes` in ms; after it a lone busy Pi terminal is interrupted. */
   busyWaitMs?: number;
+  /**
+   * Whether this run can send Orca mail (`TickDeps.canMail`). Without it an
+   * idle session is left alone and a fresh Pi is launched with the brief, and
+   * a busy session is never interrupted (its restart needs mail). Default `true`.
+   */
+  canMail?: boolean;
 }
+
+/** Why a run without Orca mail cannot message or restart a session. */
+export const NO_MAIL = "this run has no Orca sender (neither an Orca terminal nor an Orca chat)";
 
 /**
  * Pick the target. `prior` is the session of an earlier attempt: closed and
  * replaced, or, with `reuse`, interrupted if busy and restarted in place. Any
  * other busy Pi session blocks the start until `busyWaitMs`, then a lone busy
- * Pi terminal is interrupted and restarted with the brief.
+ * Pi terminal is interrupted and restarted with the brief. Without Orca mail
+ * (`canMail: false`) a message becomes a fresh launch (closing only the
+ * earlier attempt's own idle terminal) and an interrupt becomes a wait.
  */
 export function chooseTarget(sessions: PiSession[], prior: string | null, o: TargetOptions = {}): Target {
+  const t = pickTarget(sessions, prior, o);
+  if (o.canMail !== false) return t;
+  if (t.do === "interrupt") return { do: "wait", why: `Pi session ${t.session.handle} is ${t.session.state}, and ${NO_MAIL} to restart it after an interrupt` };
+  if (t.do === "message") return { do: "launch", close: prior !== null && t.session.handle === prior && t.session.kind === "terminal" ? t.session : null };
+  return t;
+}
+
+function pickTarget(sessions: PiSession[], prior: string | null, o: TargetOptions): Target {
   const waited = o.waitedMs ?? 0;
   const limit = o.busyWaitMs ?? Number.POSITIVE_INFINITY;
   const limitText = `${Math.round(limit / MINUTE_MS)}m`;
@@ -411,6 +430,7 @@ async function dispatchItem(c: Ctx, item: Classification, pr: PrSnapshot): Promi
     reuse: !!ref?.restartHandle,
     waitedMs: mine?.waitSince != null ? ctx.now - mine.waitSince : 0,
     busyWaitMs,
+    canMail: c.deps.canMail !== false,
   });
   // A waiting dispatch gets past the busy wait plus one lease before it is stale.
   const waitLease = (since: number) => since + busyWaitMs + ctx.rails.leaseMinutes * MINUTE_MS;
@@ -529,6 +549,8 @@ export async function monitorOne(c: Ctx, d: Dispatch, rules: MonitorRules): Prom
   if (d.nudgedAt === null) {
     const text = rules.nudge();
     if (c.dryRun || text === null) return;
+    // No Orca mail: skip the nudge; the retry closes this idle session and launches fresh.
+    if (c.deps.canMail === false) return stale(`idle with the work unfinished, and ${NO_MAIL} to nudge it`, s.handle, s.lastMessage);
     // Ladder step 1: one nudge. Row and event first.
     d = store.patchDispatch(d.id, { nudgedAt: now, leaseUntil: leaseUntil(rails, now) }, now);
     store.appendEvent(now, { ...ev(d), type: "nudged", sessionHandle: s.handle, detail: `idle with ${d.kind} unfinished; last message: ${short(s.lastMessage) || "(none)"}` });

@@ -3,7 +3,7 @@ import { blockedStatePath, clearBlocked, readBlocked } from "../../../../lib/blo
 import type { CmdResult } from "../../../../lib/runtime.ts";
 import { assertReadOnly } from "./adapters/gh.ts";
 import { assertDeleteBranch, assertReviewFetch, assertReviewReset, deleteBranchArgs, reviewFetchArgs, reviewResetArgs } from "./adapters/git.ts";
-import { agentListArgs, archiveArgs, assertArchive, assertOrca, assertTaskStatusSet, assertWorktreeName, assertWorktreeSet, assertWorktreeStatusSet, assertWorktreeUnparent, closeArgs, detachedEnv, interruptArgs, launchArgs, reviewWorktreeArgs, sendArgs, taskStatusSetArgs, terminalListArgs, waitIdleArgs, worktreeListArgs, worktreeNameArgs,
+import { agentListArgs, archiveArgs, assertArchive, assertOrca, assertTaskStatusSet, assertWorktreeName, assertWorktreeSet, assertWorktreeStatusSet, assertWorktreeUnparent, closeArgs, detachedEnv, interruptArgs, launchArgs, orcaSender, reviewWorktreeArgs, sendArgs, taskStatusSetArgs, terminalListArgs, waitIdleArgs, worktreeListArgs, worktreeNameArgs,
   assertWorktreeLinkPr, worktreeLinkPrArgs, worktreeSetArgs, worktreeUnparentArgs, worktreeStatusArgs, isReviewBranch } from "./adapters/orca.ts";
 import type { TickDeps } from "./tick.ts";
 
@@ -83,6 +83,8 @@ export function realDeps(): RealDeps {
     assertOrca(args);
     return run("orca-ide", args, process.env);
   };
+  /** Who Orca mail comes from: this terminal, this chat (bot chats and their automation runs), or nobody. */
+  const sender = orcaSender(process.env);
 
   return {
     whoami,
@@ -101,7 +103,11 @@ export function realDeps(): RealDeps {
     orcaAgents: () => orca(agentListArgs()),
     orcaTerminals: (worktreeId) => orca(terminalListArgs(worktreeId)),
     launchPi: (worktreeId, prompt) => orca(launchArgs(worktreeId, prompt)),
-    sendToAgent: (handle, subject, body) => orca(sendArgs(handle, subject, body)),
+    canMail: sender.kind !== "none",
+    async sendToAgent(handle, subject, body) {
+      if (sender.kind === "none") return { ok: false, stdout: "", stderr: "no Orca sender: this run is in neither an Orca terminal (ORCA_TERMINAL_HANDLE) nor an Orca chat (ORCA_AGENT_SESSION_ID)" };
+      return orca(sendArgs(handle, subject, body, sender.kind === "chat" ? sender.from : null));
+    },
     closeTerminal: (handle) => orca(closeArgs(handle)),
     interruptTerminal: (handle) => orca(interruptArgs(handle)),
     waitIdle: (handle) => orca(waitIdleArgs(handle)),

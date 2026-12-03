@@ -230,6 +230,40 @@ describe("agent dispatch: live", () => {
     assert.deepEqual(chooseTarget([s("done")], "term_a", { reuse: true, busyWaitMs: 45 * M }), { do: "message", session: s("done"), restart: "the previous attempt ran past the 45m limit" });
   });
 
+  it("without Orca mail: launches instead of messaging, and waits instead of interrupting", () => {
+    const M = 60_000;
+    const s = (state: PiSession["state"], handle = "term_a"): PiSession => ({ handle, kind: "terminal", sessionId: null, state, lastActivityAt: 1, lastMessage: null });
+    const noMail = { canMail: false, busyWaitMs: 45 * M };
+    // An idle session someone else opened is left alone.
+    assert.deepEqual(chooseTarget([s("done")], null, noMail), { do: "launch", close: null });
+    assert.deepEqual(chooseTarget([{ ...s("done"), handle: "orca_session_id:c", kind: "chat" }], null, noMail), { do: "launch", close: null });
+    // The earlier attempt's own idle terminal is replaced, as with mail.
+    assert.deepEqual(chooseTarget([s("done")], "term_a", noMail), { do: "launch", close: s("done") });
+    assert.deepEqual(chooseTarget([s("done")], "term_a", { ...noMail, reuse: true }), { do: "launch", close: s("done") });
+    // A busy session is never interrupted: its restart brief needs mail.
+    const wait = chooseTarget([s("working")], null, { ...noMail, waitedMs: 99 * M });
+    assert.equal(wait.do, "wait");
+    assert.match(wait.do === "wait" ? wait.why : "", /no Orca sender/);
+    assert.equal(chooseTarget([s("working")], "term_a", { ...noMail, reuse: true }).do, "wait");
+  });
+
+  it("without Orca mail: briefs a fresh Pi next to an idle session, never mails, and skips the nudge", async () => {
+    const { w, s } = setup(CI_PR, { noMail: true, terminals: { [WT]: [term("term_a", "t1", T0 - 60 * MIN)] }, agents: [agent("s1", "t1", "done", T0 - 60 * MIN)] });
+    const out = (await runTick(w, s, { live: true })).stdout;
+    assert.match(out, /dispatched Acme\/x#1 ci #1: brief ci v4: launch a fresh Pi session in \/w\/x1/);
+    assert.deepEqual(w.effects, [`launch ${WT}`]);
+    assert.equal(s.dispatch(1)?.sessionHandle, "term_new1");
+
+    // Idle with the work unfinished: no nudge (it needs mail); stale, then a fresh session. term_a stays open.
+    w.clock += 10 * MIN;
+    w.terminals[WT] = [term("term_a", "t1", T0 - 60 * MIN), term("term_new1", "tab1", w.clock - MIN)];
+    w.agents = [agent("s1", "t1", "done", T0 - 60 * MIN), agent("s9", "tab1", "done", w.clock - MIN, "I stopped")];
+    const st = (await runTick(w, s, { live: true })).stdout;
+    assert.match(st, /session-stale Acme\/x#1 ci #1: idle with the work unfinished, and this run has no Orca sender/);
+    assert.deepEqual(w.effects, [`launch ${WT}`, "close term_new1", `launch ${WT}`]);
+    assert.equal(w.effects.some((e) => e.startsWith("send")), false);
+  });
+
   it("renews the lease while the session shows progress, then finishes with its last message", async () => {
     const { w, s } = setup(CI_PR);
     await runTick(w, s, { live: true });

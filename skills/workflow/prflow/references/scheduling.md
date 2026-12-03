@@ -162,15 +162,19 @@ records `skipped_precheck`. Orca spawns the command from the app with
 `shell: true`, the app's environment, and the automation's folder as `cwd`. The
 default time limit is 60 seconds (`--precheck-timeout`, at most 600).
 
-A precheck has no Orca terminal (`ORCA_TERMINAL_HANDLE` is unset), so
-`orca-ide orchestration send` fails there with `no_active_sender_terminal`.
-Read calls work and `orca-ide agent launch` needs no sender, but prflow briefs a
-running session with `orchestration send`. So:
+A precheck has no Orca identity (neither `ORCA_TERMINAL_HANDLE` nor
+`ORCA_AGENT_SESSION_ID` is set), so `orca-ide orchestration send` has no sender
+and fails with `no_active_sender_terminal`. Read calls work and
+`orca-ide agent launch` needs no sender. A tick without a sender never mails:
+it launches a fresh Pi beside an idle session, never interrupts a busy one, and
+skips nudges (see [Orca sender](dispatch.md#orca-sender)). So:
 
-- Run `prflow watch` (read-only) in the precheck, never `prflow tick`. With
-  dispatch live, a precheck tick would fail every brief to a running session.
-- Run `prflow tick` in the automation's agent run, which is an Orca agent
-  session and can send.
+- Run `prflow watch` (read-only) in the precheck, never `prflow tick`. A
+  precheck has side effects only through the agent run it starts.
+- Run `prflow tick` in the automation's agent run. That run is an Orca chat
+  (`sessionKind: chat`), like a bot's own chat: it has `ORCA_AGENT_SESSION_ID`
+  but no terminal handle, and prflow sends as that chat with
+  `--from orca_session_id:<id>`.
 - Watch prints nothing when nothing changed, but a precheck must exit non-zero
   to skip. Wrap it so empty stdout exits 1 and a failure becomes output.
 

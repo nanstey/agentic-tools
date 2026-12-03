@@ -92,6 +92,8 @@ export interface World {
   worktreeHeads: Record<string, string | null>;
   /** Messages sent with orchestration send: `to | subject | body`. */
   sent: string[];
+  /** The run has no Orca sender (a bot chat without a session id, a plain shell): `canMail` is false. */
+  noMail?: boolean;
   /** Side effects performed, e.g. `rerun Acme/x 42`, `archive /w/a`. */
   effects: string[];
   calls: string[][];
@@ -287,7 +289,12 @@ export function fakeTickDeps(w: World): TickDeps {
       (w.terminals[wt] ??= []).push({ handle, worktreeId: wt, tabId: `tab${n}`, leafId: "l", agentIdentity: "pi", lastOutputAt: null });
       return okJson(w.launchReply ?? { ok: true, result: { launch: { outcome: { kind: "terminal", handle }, prompt: { outcome: "handed-to-terminal" }, receipt: { detail: "terminal per setting" } } } });
     },
+    canMail: !w.noMail,
     async sendToAgent(to, subject, body) {
+      if (w.noMail) {
+        w.effects.push(`send-without-sender ${to}`);
+        return fail("no Orca sender");
+      }
       assertOrca(sendArgs(to, subject, body));
       w.effects.push(`send ${to}`);
       w.sent.push(`${to} | ${subject} | ${body}`);
