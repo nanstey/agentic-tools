@@ -233,6 +233,27 @@ describe("review dispatch: live", () => {
     assert.ok(w.effects.includes("send term_user"));
   });
 
+  it("without Orca mail, launches a fresh reviewer and leaves a user's idle terminal alone", async () => {
+    const reviewRow = { id: RWT, path: RPATH, branch: `refs/heads/prflow-review/${SLUG}`, projectId: "github:Acme/x", linkedPR: 5 };
+    const { w, s } = setup({ noMail: true, worktrees: [MAIN, reviewRow], terminals: { [RWT]: [{ handle: "term_user", worktreeId: RWT, tabId: "tab-user", leafId: "l", agentIdentity: "pi", lastOutputAt: T0 }] }, agents: [{ orcaSessionId: "s-user", kind: "terminal", agent: "pi", state: "done", worktreeId: RWT, paneKey: "tab-user:l", lastAssistantMessage: null, updatedAt: T0 }] });
+    await runTick(w, s, { live: true });
+    assert.equal(w.effects.filter((e) => e.startsWith("launch ")).length, 1);
+    assert.equal(w.effects.some((e) => e === "close term_user" || e.startsWith("send")), false);
+    assert.equal(s.dispatch(1)?.sessionHandle, "term_new1");
+  });
+
+  it("without Orca mail, replaces its own idle reviewer for a new head instead of messaging it", async () => {
+    const { w, s } = setup({ noMail: true });
+    await runTick(w, s, { live: true });
+    session(w, RWT, "term_new1", "done", w.clock + MIN, "review posted");
+    w.reviewPrs[KEY] = REQ({ head: NEW_HEAD, reviews: [review(user(ME), "COMMENTED", AFTER, "", HEAD)] });
+    w.clock += 15 * MIN;
+    await runTick(w, s, { live: true });
+    assert.equal(w.effects.some((e) => e.startsWith("send")), false);
+    assert.ok(w.effects.includes("close term_new1"));
+    assert.equal(w.effects.filter((e) => e.startsWith("launch ")).length, 2);
+  });
+
   it("rotates only a prflow-launched session after sessionReviews posted reviews", async () => {
     const { w, s } = setup();
     const c = cfg();

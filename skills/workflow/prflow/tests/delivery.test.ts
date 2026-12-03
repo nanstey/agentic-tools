@@ -55,6 +55,11 @@ describe("status --sessions: planned brief delivery", () => {
     assert.equal((await deliveries(s, w, live(), T0 + 60 * MIN))[0]?.deliverable, true);
   });
 
+  it("launches beside an idle session when the run has no Orca sender", async () => {
+    const w = world({ noMail: true, terminals: { [WT]: [term("term_a", "t1")] }, agents: [agent("s1", "t1", "done")] });
+    assert.deepEqual(await deliveries(waiting(), w, live(), T0 + 10 * MIN), [{ deliverable: true, why: "next tick launches a Pi session" }]);
+  });
+
   it("launches when the worktree has no Pi session", async () => {
     assert.deepEqual(await deliveries(waiting(), world(), live(), T0), [{ deliverable: true, why: "next tick launches a Pi session" }]);
   });

@@ -40,8 +40,17 @@ export interface TickDeps extends Deps {
   orcaTerminals(worktreeId: string): Promise<CmdResult>;
   /** `orca-ide agent launch --agent pi --surface terminal --worktree id:<worktreeId> --prompt <brief> --json`. */
   launchPi(worktreeId: string, prompt: string): Promise<CmdResult>;
-  /** `orca-ide orchestration send --to <handle> --subject <s> --body <b> --json`; never `terminal send`. */
+  /**
+   * `orca-ide orchestration send --to <handle> --subject <s> --body <b> [--from orca_session_id:<own chat>] --json`;
+   * never `terminal send`.
+   */
   sendToAgent(handle: string, subject: string, body: string): Promise<CmdResult>;
+  /**
+   * Whether this run can send Orca mail: it runs in an Orca terminal or chat
+   * (`orcaSender`). When `false`, prflow never messages a session: it launches
+   * a fresh Pi instead, never interrupts, and skips nudges. Absent means `true`.
+   */
+  canMail?: boolean;
   /** `orca-ide terminal close --terminal <handle> --json`. */
   closeTerminal(handle: string): Promise<CmdResult>;
   /** `orca-ide terminal send --terminal <handle> --text <Escape> --json`: stop a busy Pi turn. */

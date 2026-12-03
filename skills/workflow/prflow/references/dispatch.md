@@ -24,12 +24,40 @@ Every `orca-ide` call passes `assertOrca`; anything else throws before it runs.
 | Find the worktree | `orca-ide worktree list --limit 1000 --json` |
 | Read sessions | `orca-ide agent list --json`, `orca-ide terminal list --worktree id:<id> --json` |
 | Launch | `orca-ide agent launch --agent pi --surface terminal --worktree id:<id> --prompt <brief> --json` |
-| Message | `orca-ide orchestration send --to <term_… or orca_session_id:…> --subject <s> --body <brief> --json`; prflow prefers the terminal handle when both are idle, and manual sends should prefer it because a chat address may not wake the session |
+| Message | `orca-ide orchestration send --to <term_… or orca_session_id:…> --subject <s> --body <brief> [--from orca_session_id:<own chat>] --json` (see [Orca sender](#orca-sender)); prflow prefers the terminal handle when both are idle, and manual sends should prefer it because a chat address may not wake the session |
 | Close | `orca-ide terminal close --terminal <term_…> --json` |
 | Interrupt | `orca-ide terminal send --terminal <term_…> --text <Escape> --json`, then `orca-ide terminal wait --terminal <term_…> --for tui-idle --timeout-ms 30000 --json` |
 | Review worktree (reviewers only) | `orca-ide worktree create --repo id:<repoId> --name prflow-review-<repo>-<n> --branch prflow-review/<repo>-<n> --pr <n> --no-parent --setup run --json` (`assertReviewWorktree`), without the caller's Orca identity (`detachedEnv`); `worktree set --worktree path:<review path> --no-parent --json` if Orca still nests it (`assertWorktreeUnparent`) |
 | Tick review status sync | `orca-ide worktree set --worktree path:<absolute review path> --workspace-status <id> --comment <single line> [--unread|--read] --json` (`assertWorktreeSet`) |
 | Reviewer Orca writes | None. The reviewer's only GitHub write is the review `/pr review <pr_url>` posts |
+
+### Orca sender
+
+`orchestration send` needs to know who sends. prflow reads it from its own
+environment (`orcaSender`, `scripts/adapters/orca.ts`):
+
+| Where `prflow tick` runs | Sender | Effect |
+| --- | --- | --- |
+| Orca terminal (`ORCA_TERMINAL_HANDLE=term_…`) | the terminal; no `--from` | Mail as usual |
+| Orca chat: a bot chat, its scheduled automation run, or a chat worker (`ORCA_AGENT_SESSION_ID`, no `term_` handle) | `--from orca_session_id:<ORCA_AGENT_SESSION_ID>` | Mail as usual |
+| No Orca identity (precheck, plain shell, timer) | none | No mail (below) |
+
+Orca accepts a chat sender only when it is the caller's own session
+(`session_caller_chat_not_declarable` otherwise), so prflow cannot send as
+another session. `assertOrca` allows `--from` only as `orca_session_id:<id>`,
+never a terminal handle (that would act on another pane's mailbox) and never
+the recipient itself.
+
+Without a sender, prflow never mails and never interrupts:
+
+- An idle session it did not launch is left alone; a fresh Pi is launched in
+  the worktree with the brief. The earlier attempt's own idle terminal is
+  closed and replaced, as on any retry; for reviewers, so is an idle reviewer
+  prflow launched.
+- A busy session is waited on, never interrupted: its restart brief needs mail.
+  The dispatch goes stale one lease after the busy wait.
+- There is no nudge: an idle session with the work unfinished goes stale, and
+  the retry launches fresh.
 
 `orca-ide agent read` cannot read Pi terminal transcripts, so a session's state
 and last message come from `agent list` (`state`, `lastAssistantMessage`,
@@ -79,6 +107,7 @@ no-self-edit note.
                                    the restart brief in the same session
   several busy, or a busy chat  -> planned; stale one lease after the wait
   idle Pi session               -> launched: brief sent with orchestration send
+                                   (no Orca sender: fresh Pi launched beside it)
   no Pi session                 -> launched: fresh Pi launched with the brief
 launched|working:
   new activity                  -> working, lease renewed

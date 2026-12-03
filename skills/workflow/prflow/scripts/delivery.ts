@@ -32,8 +32,8 @@ const isBriefKind = (kind: string): boolean => isAgentKind(kind) || kind === REV
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).trim();
 
-/** Whether the next tick would deliver one planned brief dispatch. */
-export async function deliveryOf(d: Dispatch, s: StatusLike, view: OrcaView, cfg: Config, now: number): Promise<Delivery> {
+/** Whether the next tick would deliver one planned brief dispatch. `canMail` is `TickDeps.canMail`. */
+export async function deliveryOf(d: Dispatch, s: StatusLike, view: OrcaView, cfg: Config, now: number, canMail = true): Promise<Delivery> {
   if (s.paused !== null) return { deliverable: false, why: `prflow is paused: ${s.paused}` };
   if (s.pausedItems.some((p) => same(p.item, d.item))) return { deliverable: false, why: `${d.item} is paused` };
   const review = d.kind === REVIEW_KIND;
@@ -57,6 +57,7 @@ export async function deliveryOf(d: Dispatch, s: StatusLike, view: OrcaView, cfg
     reuse: !!d.restartHandle,
     waitedMs: d.waitSince !== null ? now - d.waitSince : 0,
     busyWaitMs: cfg.rails.busyWaitMinutes * MINUTE_MS,
+    canMail,
   });
   if (t.do === "wait") return { deliverable: false, why: t.why };
   if (t.do === "launch") return { deliverable: true, why: "next tick launches a Pi session" };
@@ -75,7 +76,7 @@ export async function withDeliveries<S extends StatusLike>(s: S, deps: TickDeps,
       openDispatches.push(d);
       continue;
     }
-    const delivery = cfg instanceof Error ? { deliverable: null, why: `config unavailable: ${message(cfg)}` } : await deliveryOf(d, s, view, cfg, now);
+    const delivery = cfg instanceof Error ? { deliverable: null, why: `config unavailable: ${message(cfg)}` } : await deliveryOf(d, s, view, cfg, now, deps.canMail !== false);
     openDispatches.push({ ...d, delivery });
   }
   return { ...s, openDispatches };

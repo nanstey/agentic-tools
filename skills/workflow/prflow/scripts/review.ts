@@ -52,7 +52,7 @@ import {
   type OrcaWorktree,
 } from "./adapters/orca.ts";
 import { dryRunBlocked, dryRunSlot, once } from "./actions.ts";
-import { chooseTarget, deliver, ev, monitorOne, OrcaView, short, type Ctx, type Templates } from "./agents.ts";
+import { chooseTarget, deliver, ev, monitorOne, NO_MAIL, OrcaView, short, type Ctx, type Templates } from "./agents.ts";
 import { approvalsText, previousText, render, reviewProjectContextText } from "./core/brief.ts";
 import { otherApprovals } from "./core/classify.ts";
 import { projectFor, type Config } from "./core/config.ts";
@@ -286,6 +286,7 @@ async function dispatchReview(c: ReviewCtx, item: Classification, pr: PrSnapshot
   const prior = existing && (existing.state === "failed" || existing.state === "stale") ? existing : null;
   const ref = mine ?? prior;
   const busyWaitMs = ctx.rails.busyWaitMinutes * MINUTE_MS;
+  const canMail = c.deps.canMail !== false;
   let target = wt
     ? chooseTarget(await c.view.sessions(wt.id), ref?.restartHandle ?? ref?.sessionHandle ?? null, {
         reuse: !!ref?.restartHandle,
@@ -300,6 +301,13 @@ async function dispatchReview(c: ReviewCtx, item: Classification, pr: PrSnapshot
     const used = store.dispatchesOfKind(REVIEW_KIND, ["done"]).filter((x) => x.sessionHandle === reusable.handle && store.hasLedgerRef(`prflow-launched:${reusable.handle}`)).length;
     if (used >= c.cfg.review.sessionReviews && reusable.kind === "terminal") target = { do: "launch", close: reusable };
   }
+  // No Orca mail (`TickDeps.canMail`): never message or interrupt. Replace an idle
+  // reviewer prflow launched; leave any other session alone and launch beside it.
+  if (!canMail && target.do === "message") {
+    const old = target.session;
+    target = { do: "launch", close: old.kind === "terminal" && store.hasLedgerRef(`prflow-launched:${old.handle}`) ? old : null };
+  }
+  if (!canMail && target.do === "interrupt") target = { do: "wait", why: `Pi session ${target.session.handle} is ${target.session.state}, and ${NO_MAIL} to restart it after an interrupt` };
   const waitLease = (since: number) => since + busyWaitMs + ctx.rails.leaseMinutes * MINUTE_MS;
   const plan = describeReview(target, wt, slug, pr.repo, repoId, pr.number, pr.headSha, pr.branch ?? null, c.cfg.review.statuses.reviewing);
 
