@@ -8,6 +8,9 @@ disable-model-invocation: false
 # PR
 Route each action to its reference. Bare `/pr` runs the lifecycle; `/pr automerge [target]` also merges. Grammar: `/pr [action] [target] [mode] [force]`. Use one action, one target URL or number, an optional supported mode, and optional `force` where accepted.
 
+### Procedure
+Before acting, read the reference for the requested action and its phase; bare `/pr` starts with `00-lifecycle.md`. For a lifecycle run, the first command is `pr run start`. Use `pr` subcommands for publishing, replying to or resolving threads, and re-requesting review; do not substitute raw `git` or `gh` commands. Do not finish until `pr run end` succeeds, including its reviewer re-request gate after feedback is addressed.
+
 ### Actions
 
 Each action runs one lifecycle phase (see `00-lifecycle.md`), or stands alone where the phase is `—`.
