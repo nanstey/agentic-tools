@@ -1,12 +1,13 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execute, nextPhase, type CommandRunner, type Clock } from "../scripts/pr.ts";
 import { isPlaceholderDescription } from "../scripts/core/facts.ts";
 import { prStatePath, readPrStore } from "../../../../lib/pr/store.ts";
 import { refresh, type Snapshot } from "../scripts/core/resolve.ts";
+import { GITHUB_WRITE_ALLOWLIST, invoke } from "../scripts/core/runner.ts";
 
 const stateHome = mkdtempSync(join(tmpdir(), "pr-test-state-"));
 const oldStateHome = process.env.XDG_STATE_HOME;
@@ -111,6 +112,22 @@ test("snapshot API errors block instead of producing a successful result", async
   const { runner } = fixture("graphql");
   await assert.rejects(() => execute(["snapshot", "7"], runner), /blocked: gh API/);
 });
+test("every literal GitHub write key used by PR scripts is allowlisted", () => {
+  const files = ["../scripts/core", "../scripts/phases"].flatMap((directory) =>
+    readdirSync(new URL(directory, import.meta.url), { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".ts"))
+      .map((entry) => readFileSync(new URL(`${directory}/${entry.name}`, import.meta.url), "utf8"))
+  );
+  const keys = files.flatMap((source) => [...source.matchAll(/write:\s*["']([^"']+)["']/g)].map((match) => match[1]).filter((key): key is string => key !== undefined));
+  assert.ok(keys.length > 0);
+  for (const key of keys) assert.ok(GITHUB_WRITE_ALLOWLIST.has(key), `missing write key: ${key}`);
+});
+test("convert-ready reaches the mocked GitHub runner", async () => {
+  const calls: string[][] = [];
+  await invoke(async (command, args) => { calls.push([command, ...args]); return { ok: true, stdout: "", stderr: "" }; }, "gh", ["pr", "ready", "7", "--repo", "acme/repo"], { write: "convert-ready" });
+  assert.deepEqual(calls, [["gh", "pr", "ready", "7", "--repo", "acme/repo"]]);
+});
+
 test("restore-ready refuses a run that did not draft the PR", async () => {
   const { runner, calls } = fixture();
   const started = await execute(["run", "start", "--pr", "7", "--action", "comments"], runner) as { run: { id: string } };
