@@ -61,7 +61,8 @@ export async function deliveryOf(d: Dispatch, s: StatusLike, view: OrcaView, cfg
   });
   if (t.do === "wait") return { deliverable: false, why: t.why };
   if (t.do === "launch") return { deliverable: true, why: "next tick launches a Pi session" };
-  return { deliverable: true, why: `next tick ${t.do === "interrupt" ? "interrupts" : "messages"} Pi session ${t.session.handle}` };
+  if (t.do === "interrupt") return { deliverable: true, why: `next tick interrupts Pi session ${t.session.handle}` };
+  return { deliverable: true, why: `next tick messages Pi session ${t.session.handle}${t.restart ? " to restart it" : ""}` };
 }
 
 /**
