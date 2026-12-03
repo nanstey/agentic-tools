@@ -10,7 +10,7 @@ Use this reference to operate on GitHub native stacked PRs. Native stacks are li
 
 ## Steps
 
-1. Probe capability before acting with `pr stack probe --repo <owner/repo>`. This script checks `gh-stack`, Stacks API support, and the active stack; it reports T1/T2/T3 and maps probe failures to recovery guidance. For a custom SSH host alias, always pass the explicit `--repo` value.
+1. Probe capability before acting with `pr stack probe --repo <owner/repo>`. This script checks `gh-stack` and Stacks API support, then inspects the local stack when one exists. No active local stack (exit 2) is valid and still reports T1 when both capabilities are available; it reports T1/T2/T3 and maps other probe failures to recovery guidance. For a custom SSH host alias, always pass the explicit `--repo` value.
 
    | Tier | Evidence | Available path |
    | --- | --- | --- |
