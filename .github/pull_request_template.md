@@ -1,18 +1,19 @@
 ## ELI5
 
-<!-- Explain the change in a few sentences. -->
+<!-- Explain the change in a few plain sentences. -->
 
-## What changed
+## Why
 
-<!-- Summarize the implementation. -->
+<!-- State the problem or motivation. -->
 
-## Repository follow-through
+## What
 
-- [ ] Updated `README.md` if skills or agents were added, renamed, or removed.
-- [ ] Updated the relevant `harness/<harness>/README.md` table if managed harness artifacts changed.
-- [ ] No catalog or harness documentation updates apply.
+<!-- Summarize what changed. -->
 
-## Checks
+## Details
 
-- [ ] Ran relevant tests, including installer tests when applicable (`bash install/tests/install.test.sh`).
-- [ ] Checks not run (explain why):
+<!-- Implementation notes. Note README.md catalog and harness/<harness>/README.md table updates, or say none apply. -->
+
+## Evals
+
+<!-- Tests and checks run with results (e.g. `bash install/tests/install.test.sh`), or why none ran. -->
