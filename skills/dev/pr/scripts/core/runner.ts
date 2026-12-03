@@ -10,7 +10,7 @@ export class BlockedError extends Error { constructor(gate: string, evidence: st
 export function blocked(gate: string, evidence: string, state: string): never { throw new BlockedError(gate, evidence, state); }
 
 /** GitHub writes are denied unless their named operation is explicitly enabled. */
-export const GITHUB_WRITE_ALLOWLIST = new Set(["draft", "push", "rerequest", "rerun-check", "edit-body", "attach", "merge", "review-reaction", "stack-link", "review-post", "thread-reply", "thread-resolve"]);
+export const GITHUB_WRITE_ALLOWLIST = new Set(["draft", "push", "rerequest", "rerun-check", "edit-body", "attach", "merge", "review-reaction", "stack-link", "review-post", "thread-reply", "thread-resolve", "convert-ready"]);
 export async function invoke(runner: CommandRunner, command: string, args: string[], options: { cwd?: string; write?: string } = {}): Promise<string> {
   if (command === "gh" && options.write && !GITHUB_WRITE_ALLOWLIST.has(options.write)) blocked("write allowlist", options.write, "an allowlisted GitHub mutation");
   const result = await runner(command, args, process.env, options.cwd);
