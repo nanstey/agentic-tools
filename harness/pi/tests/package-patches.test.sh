@@ -331,10 +331,11 @@ const policy = vm.runInNewContext(`${helpers}\n({ isManagedAgentType, freshSpawn
   realpathSync: (path) => path,
   join: (...parts) => parts.join("/"),
   getAgentDir: () => "/global",
-  getSupportedThinkingLevels: () => ["low", "medium"],
+  // Policy mock: exercise the allow/reject seam; this does not establish real model capability.
+  getSupportedThinkingLevels: () => ["low", "medium", "high"],
 });
 const globalWorker = { source: "global", sourcePath: "/global/agents/worker.md" };
-const accepted = { model: "openai-codex/gpt-5.6-terra", thinking: "medium" };
+const accepted = { model: "openai-codex/gpt-6.1-terra", thinking: "medium" };
 assert.equal(policy.managedAgentPolicyError("worker", accepted, globalWorker, "/project"), undefined, "accepted call");
 assert.match(policy.managedAgentPolicyError("worker", { thinking: "medium" }, globalWorker, "/project"), /requires explicit/);
 assert.match(policy.managedAgentPolicyError("worker", { model: accepted.model, thinking: null }, globalWorker, "/project"), /requires explicit/);
@@ -350,8 +351,10 @@ contents.set(projectSettings, '{"fallbackSubagent":"none","widgetMode":"all","fl
 assert.equal(policy.managedAgentPolicyError("worker", accepted, globalWorker, "/project"), undefined, "extension default snapshot");
 contents.set(projectSettings, '{"workflowsEnabled":true}');
 assert.match(policy.managedAgentPolicyError("worker", accepted, globalWorker, "/project"), /conflicts/);
-assert.match(policy.managedThinkingError({ provider: "openai-codex", id: "gpt-5.6-terra" }, "high"), /not supported/);
-assert.equal(policy.managedThinkingError({ provider: "openai-codex", id: "gpt-5.6-terra" }, "medium"), undefined);
+for (const level of ["low", "medium", "high"]) {
+  assert.equal(policy.managedThinkingError({ provider: "openai-codex", id: "gpt-6.1-terra" }, level), undefined, `${level} accepted by policy mock`);
+}
+assert.match(policy.managedThinkingError({ provider: "openai-codex", id: "gpt-6.1-terra" }, "xhigh"), /not supported/);
 assert.equal(policy.isManagedAgentType("general-purpose"), false, "non-managed spawn is rejected by execute gate");
 assert.match(policy.freshSpawnTypeError("general-purpose", false), /Only managed/);
 assert.equal(policy.freshSpawnTypeError("general-purpose", true), undefined, "resume preserves upstream type behavior");
