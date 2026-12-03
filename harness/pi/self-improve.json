@@ -1,12 +1,12 @@
 {
   "maxReflectionsPerDay": 5,
   "maxWorkersPerReflection": 3,
-  "workerModel": "openai-codex/gpt-6-luna",
+  "workerModel": "openai-codex/gpt-6.1-terra",
   "workerThinking": "medium",
   "reflectModel": "",
   "reflectThinking": "",
   "reviewerModelByWorkerFamily": {
-    "anthropic": "openai-codex/gpt-6-luna:medium",
+    "anthropic": "openai-codex/gpt-6.1-terra:medium",
     "openai": "anthropic/claude-sonnet-5-5:medium"
   }
 }
