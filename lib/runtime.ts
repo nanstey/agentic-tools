@@ -28,9 +28,13 @@ export function run(cmd: string, args: string[], env: NodeJS.ProcessEnv, cwd: st
  * `ORCA_CLI_COMMAND` to a shim that runs the running app's own launcher; only
  * that binary lets Orca identify a chat caller. Elsewhere `orca-ide` from
  * `PATH`, never bare `orca` (the GNOME screen reader on some desktops).
+ * Orca sets an absolute path; any other value (relative, or with a newline or
+ * NUL) is ignored, so a stray or injected value cannot pick a binary from
+ * `PATH` or the working directory.
  */
 export function orcaCli(env: NodeJS.ProcessEnv = process.env): string {
-  return env.ORCA_CLI_COMMAND?.trim() || "orca-ide";
+  const cli = env.ORCA_CLI_COMMAND?.trim() ?? "";
+  return cli.startsWith("/") && !/[\n\0]/.test(cli) ? cli : "orca-ide";
 }
 
 export function withoutTokens(): NodeJS.ProcessEnv {
