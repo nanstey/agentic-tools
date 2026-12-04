@@ -27,7 +27,7 @@ terminals and chats), else `orca-ide` from `PATH` (`orcaCli`,
 | Find the worktree | `orca-ide worktree list --limit 1000 --json` |
 | Read sessions | `orca-ide agent list --json`, `orca-ide terminal list --worktree id:<id> --json` |
 | Launch | `orca-ide agent launch --agent pi --surface terminal --worktree id:<id> --prompt <brief> --json` |
-| Message | `orca-ide orchestration send --to <term_… or orca_session_id:…> --type handoff --subject <s> --body <brief> --json`, never `--from` (see [Orca sender](#orca-sender)) and never another `--type` (see [Mail type](#mail-type)); prflow prefers the terminal handle when both are idle |
+| Message | `orca-ide orchestration send --to <term_…> --type handoff --subject <s> --body <brief> --json`, never `--from` (see [Orca sender](#orca-sender)), never another `--type` (see [Mail type](#mail-type)), and never to a chat (see [Chats are not mailed](#chats-are-not-mailed)) |
 | Close | `orca-ide terminal close --terminal <term_…> --json` |
 | Interrupt | `orca-ide terminal send --terminal <term_…> --text <Escape> --json`, then `orca-ide terminal wait --terminal <term_…> --for tui-idle --timeout-ms 30000 --json` |
 | Review worktree (reviewers only) | `orca-ide worktree create --repo id:<repoId> --name prflow-review-<repo>-<n> --branch prflow-review/<repo>-<n> --pr <n> --no-parent --setup run --json` (`assertReviewWorktree`), without the caller's Orca identity (`detachedEnv`); `worktree set --worktree path:<review path> --no-parent --json` if Orca still nests it (`assertWorktreeUnparent`) |
@@ -37,11 +37,10 @@ terminals and chats), else `orca-ide` from `PATH` (`orcaCli`,
 ### Mail type
 
 Every prflow send is `--type handoff` (`SEND_TYPE`,
-`scripts/adapters/orca.ts`): briefs, restart briefs, nudges, and briefs to a
-reused reviewer. Without `--type`, Orca stores the mail as `status`, and
-status never wakes the recipient (`orchestration send --help`). An idle Pi
-chat or terminal then keeps the brief unread while prflow counts it as
-delivered. Every prflow send asks the session to act, nudges included (they
+`scripts/adapters/orca.ts`): briefs, restart briefs to a terminal, nudges, and
+briefs to a reused reviewer. Without `--type`, Orca stores the mail as
+`status`, and `orchestration send --help` says status never wakes the
+recipient. Every prflow send asks the session to act, nudges included (they
 ask it to continue the brief or say what blocks it), so none of them is
 status. `handoff` is the type Orca names for making an agent act and passing
 work on; `question` would invite a reply prflow never reads, and `dispatch`,
@@ -49,19 +48,44 @@ work on; `question` would invite a reply prflow never reads, and `dispatch`,
 coordinator and worker meaning. `assertOrca` allows `--type handoff` only, in
 the one argument position `sendArgs` builds.
 
-A finished structured worker (the chat that opened the PR) is mailed at its
-`orca_session_id:` address, like any chat: `agent list` does not report its
-Dispatch, so prflow cannot address `dispatch:<id>`.
+### Chats are not mailed
+
+prflow mails only Pi terminals. It never mails, closes, or interrupts a chat
+(`CHAT_UNREACHABLE`, `scripts/agents.ts`):
+
+- A finished structured worker (for example, the chat that opened the PR,
+  started by a bot's orchestration Run) wakes only for mail from the Run that
+  started it. Mail to its `orca_session_id:` address, `handoff` included, is
+  stored and never starts a turn, and `--to dispatch:<id>` from any other Run
+  is refused (`consumer_fenced`).
+- Orca lists every Pi chat the same way: `kind: chat`, a
+  `structured-agent-session-<id>` pane key, and no Dispatch in `agent list` or
+  `agent show`. prflow cannot tell such a worker from an ordinary chat that
+  would wake, so it treats every chat as unreachable.
+
+So an idle chat in the worktree, whether an earlier attempt used it or not, is
+left alone and a fresh Pi terminal is launched beside it with the brief. A busy
+chat still blocks the start (a busy session is never launched beside) and is
+never interrupted; the dispatch goes stale one lease after the wait. A
+dispatch made before this rule whose session is a chat is not nudged: idle with
+the work unfinished, it goes stale, and the retry launches fresh beside the
+chat.
+
+Verified live (Orca on 2026-12-04): an idle Pi terminal and an ordinary idle Pi
+chat both ran a turn for `--type handoff` mail; a finished structured worker
+from another Run did not.
+
+### Mail that never wakes
 
 Orca accepting a send proves only that the mail was stored, not that the
 session woke. prflow keeps such a dispatch `launched` until the session shows
 activity (`working`, lease renewed). With none, the lease (`leaseMinutes`,
 45) decides: the monitor marks it `stale` with "no activity from session
 <handle> in the <n>m since Orca accepted the brief: it never picked it up",
-and the next tick retries (an idle chat gets the restart brief in place, a
-terminal prflow launched is closed and replaced). After `maxAttempts` the
-dispatch is `abandoned` and the item paused, so a mailbox that never wakes
-surfaces in the feed within `maxAttempts` leases, not never.
+and the next tick retries (the earlier attempt's terminal is closed and a
+fresh Pi launched). After `maxAttempts` the dispatch is `abandoned` and the
+item paused, so a mailbox that never wakes surfaces in the feed within
+`maxAttempts` leases, not never.
 
 ### Orca sender
 
@@ -90,8 +114,8 @@ Without a sender, prflow never mails and never interrupts:
 - An idle session it did not launch is left alone; a fresh Pi is launched in
   the worktree with the brief. The earlier attempt's own idle terminal is
   closed and replaced, as on any retry; for reviewers, so is an idle reviewer
-  prflow launched. The earlier attempt's idle chat cannot be closed or mailed,
-  so the fresh Pi is launched beside it.
+  prflow launched. An idle chat is never mailed in any case
+  ([Chats are not mailed](#chats-are-not-mailed)).
 - A busy session is waited on, never interrupted: its restart brief needs mail.
   The dispatch goes stale one lease after the busy wait.
 - There is no nudge: an idle session with the work unfinished goes stale, and
@@ -103,16 +127,14 @@ and last message come from `agent list` (`state`, `lastAssistantMessage`,
 `paneKey = <tabId>:<leafId>`. A terminal whose pane is not mounted in the
 Orca window (`orphaned: true`) lists synthetic `pty:` tab and leaf ids, so it
 joins on its `recordedPaneKey` instead. A Pi terminal with no agent row has
-state `unknown`. When idle terminal and chat sessions are both available,
-`chooseTarget` prefers the matching `term_…` handle from
-`terminal list --worktree id:<id> --json`. Mail without `--type handoff` is
-status and queues without waking any session. For a manual chat send, use
-`--type handoff`, and record the agent's
-`state` and `updatedAt` and the terminal's `lastOutputAt` first, wait 30 seconds, then
-re-read both lists. If state remains `done`, neither timestamp advances, and a
-matching terminal is listed, send once to that terminal. Otherwise do not resend. prflow
-automatically prefers terminals but does not perform this manual readback or
-fallback. Launches always use `--surface terminal` so prflow can mail, stop, and
+state `unknown`. `chooseTarget` mails only an idle `term_…` handle from
+`terminal list --worktree id:<id> --json`, never a chat. For a manual send,
+use `--type handoff` and prefer a terminal. For a manual chat send, record the
+agent's `state` and `updatedAt` and the terminal's `lastOutputAt` first, wait
+30 seconds, then re-read both lists. If state remains `done`, neither
+timestamp advances, and a matching terminal is listed, send once to that
+terminal. Otherwise do not resend: the chat may be a finished structured
+worker that only its own Run can wake. Launches always use `--surface terminal` so prflow can mail, stop, and
 close the session. Escape is the only raw input
 prflow ever types; Pi ends its turn on it. A brief is sent only after
 `terminal wait` sees the prompt.
@@ -145,14 +167,16 @@ no-self-edit note.
   busy busyWaitMinutes, alone   -> launched: Escape, wait for the prompt, then
                                    the restart brief in the same session
   several busy, or a busy chat  -> planned; stale one lease after the wait
-  idle Pi session               -> launched: brief sent with orchestration send
+  idle Pi terminal              -> launched: brief sent with orchestration send
                                    --type handoff
                                    (no Orca sender: fresh Pi launched beside it)
-  no Pi session                 -> launched: fresh Pi launched with the brief
+  no idle Pi terminal (none, or
+  only idle chats)              -> launched: fresh Pi launched with the brief
 launched|working:
   new activity                  -> working, lease renewed
   idle or gone, PR moved on     -> done (session-finished)
-  idle, work unfinished         -> nudged once (lease renewed)
+  idle, work unfinished         -> nudged once (lease renewed); a chat
+                                   is not nudged: stale
   idle again after the nudge    -> stale
   session closed, unfinished    -> stale
   busy busyWaitMinutes after
@@ -166,8 +190,8 @@ stale|failed (next tick)        -> planned again, attempts + 1, with the brief
                                    old terminal and launch fresh, or, after a
                                    busy session or a failed interrupt,
                                    interrupt and restart that same session;
-                                   an idle chat is restarted in place with
-                                   the restart brief, a busy chat waited on
+                                   an idle chat is left alone and a fresh Pi
+                                   launched beside it, a busy chat waited on
 attempts = maxAttempts          -> abandoned, item paused
 prflow recover <id>             -> stale with 0 attempts; the next tick retries
 ```
@@ -191,11 +215,10 @@ Rules that hold throughout:
   and never while it is busy (including `unknown`): the retry waits
   `busyWaitMinutes`, then interrupts and restarts it in place.
   If closing fails, the attempt fails rather than launching a second session.
-- A chat is never closed or interrupted. When an earlier attempt used a chat
-  (for example, the structured worker that opened the PR), the retry messages
-  that same chat with the `restart` brief once it is idle, whether the earlier
-  brief arrived or its send failed; while it is busy the retry waits and goes
-  stale one lease later.
+- A chat is never mailed, closed, or interrupted
+  ([Chats are not mailed](#chats-are-not-mailed)). An idle one gets a fresh Pi
+  launched beside it; while one is busy the dispatch waits and goes stale one
+  lease later.
 - No worktree, or several matches: `needs-decision` once per item version.
 - `ci` and `behind` briefs wait for running checks to finish.
 - Caps, the loop breaker, pauses, and legacy dedupe apply through
