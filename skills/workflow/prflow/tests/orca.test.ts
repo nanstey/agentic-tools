@@ -17,6 +17,7 @@ import {
   parseSend,
   parseTerminals,
   piSessions,
+  SEND_TYPE,
   sendArgs,
   orcaSender,
   terminalListArgs,
@@ -53,7 +54,12 @@ describe("orcaSender", () => {
   });
 
   it("never names a sender: Orca identifies the terminal or chat caller from its environment", () => {
-    assert.deepEqual(sendArgs("orca_session_id:c1", "s", "b"), ["orchestration", "send", "--to", "orca_session_id:c1", "--subject", "s", "--body", "b", "--json"]);
+    assert.deepEqual(sendArgs("orca_session_id:c1", "s", "b"), ["orchestration", "send", "--to", "orca_session_id:c1", "--type", "handoff", "--subject", "s", "--body", "b", "--json"]);
+  });
+
+  it("sends every mail as a handoff, because status mail never wakes the session", () => {
+    assert.equal(SEND_TYPE, "handoff");
+    assert.deepEqual(sendArgs("term_a", "s", "b").slice(4, 6), ["--type", "handoff"]);
   });
 });
 
@@ -177,9 +183,14 @@ describe("assertOrca", () => {
       sendArgs("run:1", "s", "b"),
       sendArgs("term_a", "", "b"),
       [...sendArgs("term_a", "s", "b"), "--type", "worker_done"],
+      // Only --type handoff: status never wakes, and the other types carry worker or coordinator meaning.
+      ["orchestration", "send", "--to", "term_a", "--subject", "s", "--body", "b", "--json"],
+      ...["status", "question", "dispatch", "worker_done", "merge_ready", "escalation", "decision_gate", "heartbeat", "Handoff", ""].map((t) => ["orchestration", "send", "--to", "term_a", "--type", t, "--subject", "s", "--body", "b", "--json"]),
+      ["orchestration", "send", "--to", "term_a", "--type", "handoff", "--subject", "s", "--body", "b", "--interrupt", "--json"],
+      ["orchestration", "send", "--to", "term_a", "--subject", "s", "--type", "handoff", "--body", "b", "--json"],
       // Never a declared sender: Orca refuses a named chat (session_caller_chat_not_declarable), and a terminal handle is another pane's mailbox.
-      ["orchestration", "send", "--to", "term_a", "--subject", "s", "--body", "b", "--from", "orca_session_id:c1", "--json"],
-      ["orchestration", "send", "--to", "term_a", "--subject", "s", "--body", "b", "--from", "term_other", "--json"],
+      ["orchestration", "send", "--to", "term_a", "--type", "handoff", "--subject", "s", "--body", "b", "--from", "orca_session_id:c1", "--json"],
+      ["orchestration", "send", "--to", "term_a", "--type", "handoff", "--subject", "s", "--body", "b", "--from", "term_other", "--json"],
       closeArgs("orca_session_id:pi_1"),
       ["terminal", "close", "--worktree", `id:${WT}`, "--all", "--json"],
       ["automations", "list", "--json"],

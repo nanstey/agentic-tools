@@ -3,7 +3,8 @@
  * brief or a reviewer brief not yet delivered), whether the next `prflow tick`
  * would deliver it. Read-only: it reads Orca sessions (`agent list`,
  * `terminal list`) and applies the same target rule as the tick
- * (`chooseTarget`; a review also waits while any session is busy), the pause
+ * (`chooseTarget`; a review also waits while any session is busy; a chat is
+ * never mailed, so an idle one gets a fresh Pi beside it), the pause
  * switches, and the dry runs. It never writes
  * prflow state.
  */
@@ -60,7 +61,11 @@ export async function deliveryOf(d: Dispatch, s: StatusLike, view: OrcaView, cfg
     canMail,
   });
   if (t.do === "wait") return { deliverable: false, why: t.why };
-  if (t.do === "launch") return { deliverable: true, why: "next tick launches a Pi session" };
+  if (t.do === "launch") {
+    // prflow never mails a chat (`CHAT_UNREACHABLE`); say so when one sits idle in the worktree.
+    const chat = t.close ? undefined : sessions.find((x) => x.kind === "chat" && x.state === "done");
+    return { deliverable: true, why: chat ? `next tick launches a Pi session beside idle chat ${chat.handle}, which prflow does not mail` : "next tick launches a Pi session" };
+  }
   if (t.do === "interrupt") return { deliverable: true, why: `next tick interrupts Pi session ${t.session.handle}` };
   return { deliverable: true, why: `next tick messages Pi session ${t.session.handle}${t.restart ? " to restart it" : ""}` };
 }

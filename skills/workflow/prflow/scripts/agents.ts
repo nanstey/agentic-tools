@@ -179,8 +179,16 @@ export interface TargetOptions {
   canMail?: boolean;
 }
 
-/** Restart reason for a retry in the idle chat an earlier attempt used. */
-export const CHAT_RETRY = "an earlier attempt of this dispatch did not finish (its brief may never have arrived), and prflow cannot close a chat, so it restarts the work here";
+/**
+ * Why prflow never mails a chat. A finished structured worker (the chat that
+ * opened the PR) wakes only for mail from the Run that started it: mail from
+ * prflow is stored but never starts a turn, and `--to dispatch:<id>` is refused
+ * (`consumer_fenced`). Orca lists every Pi chat the same way (`kind: chat`, a
+ * `structured-agent-session-` pane key, no Dispatch), so prflow cannot tell
+ * such a worker from a chat that would wake, and it treats every chat as
+ * unreachable: it launches a fresh Pi terminal beside an idle one.
+ */
+export const CHAT_UNREACHABLE = "prflow does not mail chats: a finished structured worker never wakes for mail from outside its own Run, and Orca does not say which chats are workers";
 
 /** Why a run without Orca mail cannot message or restart a session. */
 export const NO_MAIL = "this run has no Orca sender (neither an Orca terminal nor an Orca chat)";
@@ -188,8 +196,9 @@ export const NO_MAIL = "this run has no Orca sender (neither an Orca terminal no
 /**
  * Pick the target. `prior` is the session of an earlier attempt: closed and
  * replaced, or, with `reuse`, interrupted if busy and restarted in place. A
- * chat `prior` is never closed or interrupted: restarted in place when idle,
- * else waited on. Any
+ * chat is never closed, interrupted, or mailed (`CHAT_UNREACHABLE`): an idle
+ * chat, `prior` or not, gets a fresh Pi launched beside it; a busy chat `prior`
+ * is waited on. Any
  * other busy Pi session blocks the start until `busyWaitMs`, then a lone busy
  * Pi terminal is interrupted and restarted with the brief. Without Orca mail
  * (`canMail: false`) a message becomes a fresh launch (closing only the
@@ -219,12 +228,13 @@ function pickTarget(sessions: PiSession[], prior: string | null, o: TargetOption
     if (old) return { do: "wait", why: `${why}, and the earlier session ${old.handle} is still open` };
     return { do: "interrupt", session: first, restart: `this session was ${first.state} for ${Math.round(waited / MINUTE_MS)}m (limit ${limitText}) while a brief waited, so prflow stopped its turn` };
   }
-  // prflow can neither close nor interrupt a chat. An idle one is restarted in
-  // place, like a reused terminal; a busy one is waited on until the lease ends.
+  // prflow can neither close, interrupt, nor mail a chat (`CHAT_UNREACHABLE`).
+  // An idle one is left alone and a fresh Pi launched beside it; a busy one is
+  // waited on until the lease ends.
   if (old && old.kind !== "terminal")
     return isBusy(old)
       ? { do: "wait", why: `earlier session ${old.handle} is a ${old.state} chat prflow cannot interrupt` }
-      : { do: "message", session: old, restart: CHAT_RETRY };
+      : { do: "launch", close: null };
   // A busy session is never closed: wait, then interrupt and restart it in place.
   if (!o.reuse && old && isBusy(old)) {
     if (waited < limit) return { do: "wait", why: `earlier session ${old.handle} is ${old.state} again` };
@@ -235,8 +245,9 @@ function pickTarget(sessions: PiSession[], prior: string | null, o: TargetOption
       ? { do: "interrupt", session: old, restart: `the previous attempt was still ${old.state} after the ${limitText} limit, so prflow stopped its turn` }
       : { do: "message", session: old, restart: `the previous attempt ran past the ${limitText} limit` };
   if (prior) return { do: "launch", close: old };
-  const idle = others.filter((s) => s.state === "done").sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0));
-  const target = idle.find((s) => s.kind === "terminal") ?? idle[0];
+  // Only an idle terminal is mailed; an idle chat is not (`CHAT_UNREACHABLE`).
+  const idle = others.filter((s) => s.state === "done" && s.kind === "terminal").sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0));
+  const target = idle[0];
   return target ? { do: "message", session: target, restart: null } : { do: "launch", close: null };
 }
 
@@ -555,14 +566,22 @@ export async function monitorOne(c: Ctx, d: Dispatch, rules: MonitorRules): Prom
     return;
   }
 
-  // Idle. Not yet picked up the brief: the lease decides.
-  if (activity <= since) return;
+  // Idle. Not yet picked up the brief: the lease decides. Orca accepting the
+  // mail does not prove the session woke, so a lease that runs out with no
+  // activity since the send says so instead of a bare "lease expired".
+  if (activity <= since) {
+    if (leaseExpired(rails, d, now))
+      stale(`no activity from session ${s.handle} in the ${Math.round((now - since) / MINUTE_MS)}m since Orca accepted the brief: it never picked it up`, s.handle, d.lastMessage, d.restartHandle);
+    return;
+  }
   if (moved) return done(moved, s);
   if (d.nudgedAt === null) {
     const text = rules.nudge();
     if (c.dryRun || text === null) return;
     // No Orca mail: skip the nudge; the retry closes this idle session and launches fresh.
     if (c.deps.canMail === false) return stale(`idle with the work unfinished, and ${NO_MAIL} to nudge it`, s.handle, s.lastMessage);
+    // A chat (from a dispatch made before prflow stopped mailing chats) is not nudged: the retry launches fresh beside it.
+    if (s.kind === "chat") return stale(`idle with the work unfinished; ${CHAT_UNREACHABLE}`, s.handle, s.lastMessage);
     // Ladder step 1: one nudge. Row and event first.
     d = store.patchDispatch(d.id, { nudgedAt: now, leaseUntil: leaseUntil(rails, now) }, now);
     store.appendEvent(now, { ...ev(d), type: "nudged", sessionHandle: s.handle, detail: `idle with ${d.kind} unfinished; last message: ${short(s.lastMessage) || "(none)"}` });

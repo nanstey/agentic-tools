@@ -57,7 +57,7 @@ Reviews by other accounts, pending reviews, and reviews of another head do not c
   no Orca clone of the repo         -> needs-decision once
   no review worktree yet            -> create persistent worktree, reset cleanly,
                                        reuse idle Pi or launch one (review-started)
-  existing worktree                 -> busy waits; idle Pi gets orchestration send
+  existing worktree                 -> busy waits; idle Pi terminal gets orchestration send --type handoff
                                        (no Orca sender: fresh reviewer launched)
 launched|working:
   new activity                      -> working, lease renewed (no busy limit)

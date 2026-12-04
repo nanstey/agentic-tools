@@ -128,7 +128,7 @@ describe("Orca CLI binary and chat sender", () => {
         const r = await deps.sendToAgent("orca_session_id:target-1", "s", "b");
         assert.equal(r.ok, true, r.stderr);
         const seen = readFileSync(dump, "utf8");
-        assert.match(seen, /^ARGS orchestration send --to orca_session_id:target-1 --subject s --body b --json$/m);
+        assert.match(seen, /^ARGS orchestration send --to orca_session_id:target-1 --type handoff --subject s --body b --json$/m);
         assert.doesNotMatch(seen, /--from/);
         assert.match(seen, /^ORCA_AGENT_SESSION_ID=chat-1$/m);
         assert.match(seen, /^ORCA_AGENT_SESSION_SPAWN_TOKEN=tok$/m);
