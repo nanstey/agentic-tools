@@ -6,10 +6,12 @@ import { join, resolve } from "node:path";
 import { dispatchCli, execute, type CommandRunner, type Clock } from "../scripts/pr.ts";
 import { cleanup, merge, mergeMethod, squashSubject } from "../scripts/phases/10-merge.ts";
 import { startRun, changeRun, identityOf, statePath } from "../scripts/core/run.ts";
-import { readPrStore } from "../../../../lib/pr/store.ts";
+import { readPrStore, putPrPacket } from "../../../../lib/pr/store.ts";
 import { inventory, rerunCancelled, waitChecks } from "../scripts/phases/05-checks.ts";
 import { updateBody } from "../scripts/phases/03-body.ts";
 import { push, draft } from "../scripts/core/guard.ts";
+import { restoreReady } from "../scripts/phases/09-ready.ts";
+import { policyHash } from "../scripts/core/resolve.ts";
 import type { Snapshot } from "../scripts/core/resolve.ts";
 
 const stateHome = mkdtempSync(join(tmpdir(), "pr-contract-state-"));
@@ -82,6 +84,28 @@ test("no-required-checks needs a policy reason and records the proof on the run"
   const result = await dispatchCli(["merge", "7", "--run", run.id, "--no-required-checks", "--policy-proof", "trusted policy has no required jobs"], runner, clock);
   assert.equal(result.exitCode, 0, result.stderr);
   assert.equal(readPrStore(statePath(pr()), identityOf(pr())).runs[run.id]?.policyProof, "trusted policy has no required jobs");
+});
+
+test("restore-ready requires and records policy proof when no checks are observed", async () => {
+  const { runner: baseRunner } = fixture();
+  const target = { ...pr(), isDraft: true, body: `## Summary\nFeature\n## Changes\nUpdated\n## Testing\nPassed\n## Evidence\nhead: ${head}` } as Snapshot;
+  const run = startRun(target, "lifecycle", null, false, clock);
+  changeRun(target, run.id, (current) => { current.drafted_for_changes = true; });
+  const policy = await policyHash(head, baseRunner);
+  putPrPacket(statePath(target), identityOf(target), { base, head, policy, depth: "standard", reason: "regression", verdict: "clean", findings: [], coverage: [], storedAt: new Date().toISOString() });
+  await assert.rejects(() => restoreReady(target, run.id, ["--judged", "description-staleness=pass", "--judged", "ui-evidence=pass", "--judged", "claims-verification-evidence=pass"], baseRunner), /no observed checks and no recorded policy proof/);
+  assert.equal(readPrStore(statePath(target), identityOf(target)).runs[run.id]?.policyProof, undefined);
+  await assert.rejects(() => restoreReady(target, run.id, ["--policy-proof", "T"], baseRunner), /description-staleness is not confirmed passing/);
+  assert.equal(readPrStore(statePath(target), identityOf(target)).runs[run.id]?.policyProof, undefined);
+  const calls: string[][] = [];
+  const runner: CommandRunner = async (command, args, env, cwd) => {
+    calls.push([command, ...args]);
+    if (command === "gh" && args[0] === "pr" && args[1] === "ready") return { ok: true, stdout: "", stderr: "" };
+    return baseRunner(command, args, env, cwd);
+  };
+  await restoreReady(target, run.id, ["--policy-proof", "trusted policy has no required checks", "--judged", "description-staleness=pass", "--judged", "ui-evidence=pass", "--judged", "claims-verification-evidence=pass"], runner);
+  assert.equal(readPrStore(statePath(target), identityOf(target)).runs[run.id]?.policyProof, "trusted policy has no required checks");
+  assert.ok(calls.some((call) => call[0] === "gh" && call[1] === "pr" && call[2] === "ready"));
 });
 
 test("merge parses run and policy flags without mistaking them for a target", async () => {

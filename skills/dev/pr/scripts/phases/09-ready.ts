@@ -1,11 +1,11 @@
 import { findPrPacket, readPrStore } from "../../../../../lib/pr/store.ts";
 import { summarizeChecks } from "../../../../../lib/pr/facts.ts";
 import { lifecycleFacts } from "../core/facts.ts";
-import { identityOf, statePath, getRun } from "../core/run.ts";
+import { identityOf, statePath, getRun, changeRun } from "../core/run.ts";
 import { blocked, invoke, type CommandRunner } from "../core/runner.ts";
 import { policyHash, refresh, type Snapshot } from "../core/resolve.ts";
 import { nextPhase } from "../core/lifecycle.ts";
-import { judgmentInputs } from "../cli/args.ts";
+import { judgmentInputs, option } from "../cli/args.ts";
 
 export async function restoreReady(pr: Snapshot, runId: string, args: string[], runner: CommandRunner): Promise<{ restored: true; head: string }> {
   const run = getRun(pr, runId);
@@ -18,9 +18,12 @@ export async function restoreReady(pr: Snapshot, runId: string, args: string[], 
   const packet = findPrPacket(store, pr.baseRefOid, pr.headRefOid, policy);
   if (!packet || packet.verdict !== "clean") blocked("ready restoration review", "no clean review packet matches the current base, head, and policy", "a clean packet for the current PR snapshot");
 
+  const proofValue = option(args, "--policy-proof");
+  if (proofValue !== undefined && !proofValue.trim()) blocked("ready restoration checks", "--policy-proof must not be empty", "a non-empty explicit no-required-check policy proof");
+  const proof = proofValue?.trim();
   const checks = summarizeChecks(pr.checks);
   if (checks.pending || checks.failed.length || checks.cancelled.length) blocked("ready restoration checks", `pending=${checks.pending}, failed=${checks.failed.join(",")}, cancelled=${checks.cancelled.join(",")}`, "all observed checks to pass");
-  if (!checks.total && !run.policyProof) blocked("ready restoration checks", "no observed checks and no recorded policy proof", "observed passing checks or explicit no-required-check policy proof");
+  if (!checks.total && !(proof || run.policyProof)) blocked("ready restoration checks", "no observed checks and no recorded policy proof", "observed passing checks or explicit no-required-check policy proof");
 
   const judgments = judgmentInputs(args);
   for (const gate of ["description-staleness", "ui-evidence", "claims-verification-evidence"] as const) {
@@ -38,6 +41,7 @@ export async function restoreReady(pr: Snapshot, runId: string, args: string[], 
     blocked("ready restoration", reason, "all current readiness gates to pass");
   }
 
+  if (proof) changeRun(pr, runId, (current) => { current.policyProof = proof; });
   await invoke(runner, "gh", ["pr", "ready", String(pr.number), "--repo", pr.repo], { write: "convert-ready" });
   const confirmed = await refresh(pr, runner);
   if (confirmed.isDraft || confirmed.headRefOid !== pr.headRefOid || confirmed.baseRefOid !== pr.baseRefOid) blocked("ready restoration verification", "ready state or base/head identity did not confirm", "ready PR at the unchanged base and head");
