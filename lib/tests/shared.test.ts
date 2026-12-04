@@ -54,3 +54,10 @@ test("orcaCli runs Orca's own CLI shim when Orca set one, else orca-ide", () => 
   assert.equal(orcaCli({}), "orca-ide");
   assert.equal(orcaCli({ ORCA_CLI_COMMAND: "  " }), "orca-ide");
 });
+
+test("orcaCli ignores an ORCA_CLI_COMMAND that is not a clean absolute path", () => {
+  assert.equal(orcaCli({ ORCA_CLI_COMMAND: "orca" }), "orca-ide");
+  assert.equal(orcaCli({ ORCA_CLI_COMMAND: "./orca" }), "orca-ide");
+  assert.equal(orcaCli({ ORCA_CLI_COMMAND: "/bin/orca\n/tmp/x" }), "orca-ide");
+  assert.equal(orcaCli({ ORCA_CLI_COMMAND: "/bin/orca\0" }), "orca-ide");
+});
