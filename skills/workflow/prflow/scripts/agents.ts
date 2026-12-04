@@ -560,7 +560,7 @@ export async function monitorOne(c: Ctx, d: Dispatch, rules: MonitorRules): Prom
   // activity since the send says so instead of a bare "lease expired".
   if (activity <= since) {
     if (leaseExpired(rails, d, now))
-      stale(`no activity from session ${s.handle} in the ${Math.round((now - since) / MINUTE_MS)}m since Orca accepted the brief: it never picked it up`, s.handle, s.lastMessage, d.restartHandle);
+      stale(`no activity from session ${s.handle} in the ${Math.round((now - since) / MINUTE_MS)}m since Orca accepted the brief: it never picked it up`, s.handle, d.lastMessage, d.restartHandle);
     return;
   }
   if (moved) return done(moved, s);
