@@ -94,6 +94,9 @@ test("restore-ready requires and records policy proof when no checks are observe
   const policy = await policyHash(head, baseRunner);
   putPrPacket(statePath(target), identityOf(target), { base, head, policy, depth: "standard", reason: "regression", verdict: "clean", findings: [], coverage: [], storedAt: new Date().toISOString() });
   await assert.rejects(() => restoreReady(target, run.id, ["--judged", "description-staleness=pass", "--judged", "ui-evidence=pass", "--judged", "claims-verification-evidence=pass"], baseRunner), /no observed checks and no recorded policy proof/);
+  assert.equal(readPrStore(statePath(target), identityOf(target)).runs[run.id]?.policyProof, undefined);
+  await assert.rejects(() => restoreReady(target, run.id, ["--policy-proof", "T"], baseRunner), /description-staleness is not confirmed passing/);
+  assert.equal(readPrStore(statePath(target), identityOf(target)).runs[run.id]?.policyProof, undefined);
   const calls: string[][] = [];
   const runner: CommandRunner = async (command, args, env, cwd) => {
     calls.push([command, ...args]);

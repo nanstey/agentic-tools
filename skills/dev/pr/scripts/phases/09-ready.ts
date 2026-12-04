@@ -21,7 +21,6 @@ export async function restoreReady(pr: Snapshot, runId: string, args: string[], 
   const proofValue = option(args, "--policy-proof");
   if (proofValue !== undefined && !proofValue.trim()) blocked("ready restoration checks", "--policy-proof must not be empty", "a non-empty explicit no-required-check policy proof");
   const proof = proofValue?.trim();
-  if (proof) changeRun(pr, runId, (current) => { current.policyProof = proof; });
   const checks = summarizeChecks(pr.checks);
   if (checks.pending || checks.failed.length || checks.cancelled.length) blocked("ready restoration checks", `pending=${checks.pending}, failed=${checks.failed.join(",")}, cancelled=${checks.cancelled.join(",")}`, "all observed checks to pass");
   if (!checks.total && !(proof || run.policyProof)) blocked("ready restoration checks", "no observed checks and no recorded policy proof", "observed passing checks or explicit no-required-check policy proof");
@@ -42,6 +41,7 @@ export async function restoreReady(pr: Snapshot, runId: string, args: string[], 
     blocked("ready restoration", reason, "all current readiness gates to pass");
   }
 
+  if (proof) changeRun(pr, runId, (current) => { current.policyProof = proof; });
   await invoke(runner, "gh", ["pr", "ready", String(pr.number), "--repo", pr.repo], { write: "convert-ready" });
   const confirmed = await refresh(pr, runner);
   if (confirmed.isDraft || confirmed.headRefOid !== pr.headRefOid || confirmed.baseRefOid !== pr.baseRefOid) blocked("ready restoration verification", "ready state or base/head identity did not confirm", "ready PR at the unchanged base and head");
