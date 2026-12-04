@@ -6,6 +6,7 @@ import { assertDeleteBranch, assertReviewFetch, assertReviewReset, deleteBranchA
 import { agentListArgs, archiveArgs, assertArchive, assertOrca, assertTaskStatusSet, assertWorktreeName, assertWorktreeSet, assertWorktreeStatusSet, assertWorktreeUnparent, closeArgs, detachedEnv, interruptArgs, launchArgs, orcaSender, reviewWorktreeArgs, sendArgs, taskStatusSetArgs, terminalListArgs, waitIdleArgs, worktreeListArgs, worktreeNameArgs,
   assertWorktreeLinkPr, worktreeLinkPrArgs, worktreeSetArgs, worktreeUnparentArgs, worktreeStatusArgs, isReviewBranch } from "./adapters/orca.ts";
 import type { TickDeps } from "./tick.ts";
+import { jevFromEnv } from "../../../../lib/system-one.ts";
 
 /** Default limit for one child process; `setChildTimeout` overrides it from config. */
 let childTimeoutMs = 60_000;
@@ -99,6 +100,7 @@ export function realDeps(): RealDeps {
       childTimeoutMs = ms;
     },
     gh,
+    judge: jevFromEnv(process.env),
     prStateDir: defaultStateDir("agentic-tools/pr"),
     async orcaWorktrees() {
       const r = await orca(worktreeListArgs());
