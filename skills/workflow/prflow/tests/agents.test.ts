@@ -411,6 +411,24 @@ describe("agent dispatch: live", () => {
     assert.match(events(s).join("\n"), /session-stale #1 term_new1: lease expired with no progress/);
   });
 
+  it("marks a brief an idle session never picked up stale at the lease, then restarts that chat with another handoff", async () => {
+    // Orca accepts the send, but the chat shows no activity afterwards.
+    const chat = { orcaSessionId: "pi_c", kind: "chat", agent: "pi", state: "done", worktreeId: WT, paneKey: "structured:x", lastAssistantMessage: "opened the PR", updatedAt: T0 - 60 * MIN };
+    const { w, s } = setup(BEHIND_PR, { agents: [chat] });
+    await runTick(w, s, { live: true });
+    assert.deepEqual(w.effects, ["send orca_session_id:pi_c"]);
+    assert.equal(s.dispatch(1)?.state, "launched");
+    w.clock += 30 * MIN;
+    await runTick(w, s, { live: true });
+    assert.equal(s.dispatch(1)?.state, "launched");
+    w.clock += 16 * MIN;
+    await runTick(w, s, { live: true });
+    assert.match(events(s).join("\n"), /session-stale #1 orca_session_id:pi_c: no activity from session orca_session_id:pi_c in the 46m since Orca accepted the brief: it never picked it up/);
+    assert.deepEqual(w.effects, ["send orca_session_id:pi_c", "send orca_session_id:pi_c"]);
+    assert.match(w.sent[1] ?? "", /prflow is restarting work on Acme\/x#1 in this session/);
+    assert.equal(s.dispatch(1)?.attempts, 2);
+  });
+
   it("adopts the session of an orphaned launched row", async () => {
     const { w, s } = setup(CI_PR);
     const d = s.createDispatch(KEY, "x", "ci", T0 - MIN);

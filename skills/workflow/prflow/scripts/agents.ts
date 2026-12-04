@@ -555,8 +555,14 @@ export async function monitorOne(c: Ctx, d: Dispatch, rules: MonitorRules): Prom
     return;
   }
 
-  // Idle. Not yet picked up the brief: the lease decides.
-  if (activity <= since) return;
+  // Idle. Not yet picked up the brief: the lease decides. Orca accepting the
+  // mail does not prove the session woke, so a lease that runs out with no
+  // activity since the send says so instead of a bare "lease expired".
+  if (activity <= since) {
+    if (leaseExpired(rails, d, now))
+      stale(`no activity from session ${s.handle} in the ${Math.round((now - since) / MINUTE_MS)}m since Orca accepted the brief: it never picked it up`, s.handle, s.lastMessage, d.restartHandle);
+    return;
+  }
   if (moved) return done(moved, s);
   if (d.nudgedAt === null) {
     const text = rules.nudge();

@@ -27,12 +27,41 @@ terminals and chats), else `orca-ide` from `PATH` (`orcaCli`,
 | Find the worktree | `orca-ide worktree list --limit 1000 --json` |
 | Read sessions | `orca-ide agent list --json`, `orca-ide terminal list --worktree id:<id> --json` |
 | Launch | `orca-ide agent launch --agent pi --surface terminal --worktree id:<id> --prompt <brief> --json` |
-| Message | `orca-ide orchestration send --to <term_… or orca_session_id:…> --subject <s> --body <brief> --json`, never `--from` (see [Orca sender](#orca-sender)); prflow prefers the terminal handle when both are idle, and manual sends should prefer it because a chat address may not wake the session |
+| Message | `orca-ide orchestration send --to <term_… or orca_session_id:…> --type handoff --subject <s> --body <brief> --json`, never `--from` (see [Orca sender](#orca-sender)) and never another `--type` (see [Mail type](#mail-type)); prflow prefers the terminal handle when both are idle |
 | Close | `orca-ide terminal close --terminal <term_…> --json` |
 | Interrupt | `orca-ide terminal send --terminal <term_…> --text <Escape> --json`, then `orca-ide terminal wait --terminal <term_…> --for tui-idle --timeout-ms 30000 --json` |
 | Review worktree (reviewers only) | `orca-ide worktree create --repo id:<repoId> --name prflow-review-<repo>-<n> --branch prflow-review/<repo>-<n> --pr <n> --no-parent --setup run --json` (`assertReviewWorktree`), without the caller's Orca identity (`detachedEnv`); `worktree set --worktree path:<review path> --no-parent --json` if Orca still nests it (`assertWorktreeUnparent`) |
 | Tick review status sync | `orca-ide worktree set --worktree path:<absolute review path> --workspace-status <id> --comment <single line> [--unread|--read] --json` (`assertWorktreeSet`) |
 | Reviewer Orca writes | None. The reviewer's only GitHub write is the review `/pr review <pr_url>` posts |
+
+### Mail type
+
+Every prflow send is `--type handoff` (`SEND_TYPE`,
+`scripts/adapters/orca.ts`): briefs, restart briefs, nudges, and briefs to a
+reused reviewer. Without `--type`, Orca stores the mail as `status`, and
+status never wakes the recipient (`orchestration send --help`). An idle Pi
+chat or terminal then keeps the brief unread while prflow counts it as
+delivered. Every prflow send asks the session to act, nudges included (they
+ask it to continue the brief or say what blocks it), so none of them is
+status. `handoff` is the type Orca names for making an agent act and passing
+work on; `question` would invite a reply prflow never reads, and `dispatch`,
+`worker_done`, `merge_ready`, `escalation`, and `decision_gate` carry
+coordinator and worker meaning. `assertOrca` allows `--type handoff` only, in
+the one argument position `sendArgs` builds.
+
+A finished structured worker (the chat that opened the PR) is mailed at its
+`orca_session_id:` address, like any chat: `agent list` does not report its
+Dispatch, so prflow cannot address `dispatch:<id>`.
+
+Orca accepting a send proves only that the mail was stored, not that the
+session woke. prflow keeps such a dispatch `launched` until the session shows
+activity (`working`, lease renewed). With none, the lease (`leaseMinutes`,
+45) decides: the monitor marks it `stale` with "no activity from session
+<handle> in the <n>m since Orca accepted the brief: it never picked it up",
+and the next tick retries (an idle chat gets the restart brief in place, a
+terminal prflow launched is closed and replaced). After `maxAttempts` the
+dispatch is `abandoned` and the item paused, so a mailbox that never wakes
+surfaces in the feed within `maxAttempts` leases, not never.
 
 ### Orca sender
 
@@ -76,8 +105,9 @@ Orca window (`orphaned: true`) lists synthetic `pty:` tab and leaf ids, so it
 joins on its `recordedPaneKey` instead. A Pi terminal with no agent row has
 state `unknown`. When idle terminal and chat sessions are both available,
 `chooseTarget` prefers the matching `term_…` handle from
-`terminal list --worktree id:<id> --json`; an `orca_session_id:…` address may
-queue without waking its session. For a manual chat send, record the agent's
+`terminal list --worktree id:<id> --json`. Mail without `--type handoff` is
+status and queues without waking any session. For a manual chat send, use
+`--type handoff`, and record the agent's
 `state` and `updatedAt` and the terminal's `lastOutputAt` first, wait 30 seconds, then
 re-read both lists. If state remains `done`, neither timestamp advances, and a
 matching terminal is listed, send once to that terminal. Otherwise do not resend. prflow
@@ -116,6 +146,7 @@ no-self-edit note.
                                    the restart brief in the same session
   several busy, or a busy chat  -> planned; stale one lease after the wait
   idle Pi session               -> launched: brief sent with orchestration send
+                                   --type handoff
                                    (no Orca sender: fresh Pi launched beside it)
   no Pi session                 -> launched: fresh Pi launched with the brief
 launched|working:
@@ -127,7 +158,8 @@ launched|working:
   busy busyWaitMinutes after
   the brief                     -> stale (done if the PR moved on); the retry
                                    interrupts and restarts the same session
-  lease expired                 -> stale
+  lease expired                 -> stale (no activity since the send: "never
+                                   picked it up")
 planned past its lease          -> stale
 stale|failed (next tick)        -> planned again, attempts + 1, with the brief
                                    and what the last attempt left: close the

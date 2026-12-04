@@ -6,8 +6,8 @@
  * worktree, create a review worktree for one PR (without the caller's Orca
  * identity, see `detachedEnv`), update its status, display name, or linked
  * PR, or drop a stray parent (review worktrees only), launch Pi
- * in an existing worktree, mail a running agent with `orchestration send`
- * (never `terminal send`, never `--from`: Orca identifies the terminal or chat
+ * in an existing worktree, mail a running agent with `orchestration send
+ * --type handoff` (never `terminal send`, never `--from`: Orca identifies the terminal or chat
  * caller from its environment, see `orcaSender`), and close an idle prflow-launched terminal.
  * `assertOrca` rejects every other call.
  */
@@ -434,9 +434,15 @@ export const launchArgs = (worktreeId: string, prompt: string): string[] => [
  * cannot be named with `--from` (`session_caller_chat_not_declarable`), and the
  * chat is identified only through Orca's own CLI (`$ORCA_CLI_COMMAND`, see
  * `orcaCli` in `lib/runtime.ts`).
+ *
+ * Always `--type handoff` (`SEND_TYPE`). Without `--type` Orca stores the mail
+ * as `status`, which never wakes the recipient: an idle Pi chat or terminal
+ * would keep the brief unread. Every prflow send asks the session to act (a
+ * brief, a restart, a nudge, a reused reviewer), so each is a handoff.
  */
+export const SEND_TYPE = "handoff";
 export const sendArgs = (to: string, subject: string, body: string): string[] => [
-  "orchestration", "send", "--to", to, "--subject", subject, "--body", body, "--json",
+  "orchestration", "send", "--to", to, "--type", SEND_TYPE, "--subject", subject, "--body", body, "--json",
 ];
 
 /**
@@ -575,7 +581,7 @@ export function assertOrca(args: readonly string[]): void {
     same(args, agentListArgs()) ||
     (args.length === 5 && safePath(wt) && same(args, terminalListArgs(wt))) ||
     (args.length === 11 && safePath(wt) && typeof args[9] === "string" && args[9].length > 0 && same(args, launchArgs(wt, args[9]))) ||
-    (args.length === 9 && ADDRESS.test(args[3] ?? "") && !!args[5] && !!args[7] && same(args, sendArgs(args[3] ?? "", args[5] ?? "", args[7] ?? ""))) ||
+    (args.length === 11 && ADDRESS.test(args[3] ?? "") && args[5] === SEND_TYPE && !!args[7] && !!args[9] && same(args, sendArgs(args[3] ?? "", args[7] ?? "", args[9] ?? ""))) ||
     (args.length === 5 && TERMINAL.test(args[3] ?? "") && same(args, closeArgs(args[3] ?? ""))) ||
     (args.length === 7 && TERMINAL.test(args[3] ?? "") && same(args, interruptArgs(args[3] ?? ""))) ||
     (args.length === 9 && TERMINAL.test(args[3] ?? "") && same(args, waitIdleArgs(args[3] ?? "")));
