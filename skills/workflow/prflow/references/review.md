@@ -100,7 +100,8 @@ from the CLI and re-parents creates from a bot chat). So prflow runs `worktree
 create` without the caller's Orca identity (`detachedEnv`, `scripts/adapters/orca.ts`:
 `ORCA_TERMINAL_HANDLE`, `ORCA_AGENT_SESSION_ID`, `ORCA_AGENT_SESSION_SPAWN_TOKEN`,
 `ORCA_BOT_TOOLS_TOKEN`, `ORCA_WORKSPACE_ID`, `ORCA_WORKTREE_ID`); the connection
-variables stay. If the create reply still reports a parent (`lineage`,
+variables, including `ORCA_CLI_COMMAND`, stay, and the create runs through the
+same Orca CLI as every other call (`$ORCA_CLI_COMMAND`, else `orca-ide`). If the create reply still reports a parent (`lineage`,
 `workspaceLineage`, or `crossStoreLineage`), prflow drops it with `orca-ide
 worktree set --worktree path:<review path> --no-parent --json`
 (`assertWorktreeUnparent`: a `prflow-review-` folder only). A failure is

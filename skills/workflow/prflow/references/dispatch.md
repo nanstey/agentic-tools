@@ -17,14 +17,17 @@ dispatch in dry run while another automation still sends the same briefs.
 
 ## Orca calls
 
-Every `orca-ide` call passes `assertOrca`; anything else throws before it runs.
+Every Orca call passes `assertOrca`; anything else throws before it runs.
+prflow runs the Orca CLI as `$ORCA_CLI_COMMAND` when Orca set it (in Orca
+terminals and chats), else `orca-ide` from `PATH` (`orcaCli`,
+`lib/runtime.ts`). The calls below write `orca-ide` for either.
 
 | Purpose | Call |
 | --- | --- |
 | Find the worktree | `orca-ide worktree list --limit 1000 --json` |
 | Read sessions | `orca-ide agent list --json`, `orca-ide terminal list --worktree id:<id> --json` |
 | Launch | `orca-ide agent launch --agent pi --surface terminal --worktree id:<id> --prompt <brief> --json` |
-| Message | `orca-ide orchestration send --to <term_… or orca_session_id:…> --subject <s> --body <brief> [--from orca_session_id:<own chat>] --json` (see [Orca sender](#orca-sender)); prflow prefers the terminal handle when both are idle, and manual sends should prefer it because a chat address may not wake the session |
+| Message | `orca-ide orchestration send --to <term_… or orca_session_id:…> --subject <s> --body <brief> --json`, never `--from` (see [Orca sender](#orca-sender)); prflow prefers the terminal handle when both are idle, and manual sends should prefer it because a chat address may not wake the session |
 | Close | `orca-ide terminal close --terminal <term_…> --json` |
 | Interrupt | `orca-ide terminal send --terminal <term_…> --text <Escape> --json`, then `orca-ide terminal wait --terminal <term_…> --for tui-idle --timeout-ms 30000 --json` |
 | Review worktree (reviewers only) | `orca-ide worktree create --repo id:<repoId> --name prflow-review-<repo>-<n> --branch prflow-review/<repo>-<n> --pr <n> --no-parent --setup run --json` (`assertReviewWorktree`), without the caller's Orca identity (`detachedEnv`); `worktree set --worktree path:<review path> --no-parent --json` if Orca still nests it (`assertWorktreeUnparent`) |
@@ -33,20 +36,25 @@ Every `orca-ide` call passes `assertOrca`; anything else throws before it runs.
 
 ### Orca sender
 
-`orchestration send` needs to know who sends. prflow reads it from its own
-environment (`orcaSender`, `scripts/adapters/orca.ts`):
+`orchestration send` needs to know who sends. Orca reads the sender from the
+caller's environment; prflow never passes `--from`. prflow only checks its own
+environment to know whether mail can work (`orcaSender`,
+`scripts/adapters/orca.ts`):
 
 | Where `prflow tick` runs | Sender | Effect |
 | --- | --- | --- |
 | Orca terminal (`ORCA_TERMINAL_HANDLE=term_…`) | the terminal; no `--from` | Mail as usual |
-| Orca chat: a bot chat, its scheduled automation run, or a chat worker (`ORCA_AGENT_SESSION_ID`, no `term_` handle) | `--from orca_session_id:<ORCA_AGENT_SESSION_ID>` | Mail as usual |
+| Orca chat: a bot chat, its scheduled automation run, or a chat worker (`ORCA_AGENT_SESSION_ID`, no `term_` handle) | the chat; no `--from` | Mail as usual |
 | No Orca identity (precheck, plain shell, timer) | none | No mail (below) |
 
-Orca accepts a chat sender only when it is the caller's own session
-(`session_caller_chat_not_declarable` otherwise), so prflow cannot send as
-another session. `assertOrca` allows `--from` only as `orca_session_id:<id>`,
-never a terminal handle (that would act on another pane's mailbox) and never
-the recipient itself.
+Orca identifies a chat only from the environment it gave the chat, and only
+through its own CLI: `$ORCA_CLI_COMMAND`, a shim that runs the running app's
+launcher. `orca-ide` from `PATH` cannot identify the chat
+(`no_active_sender_terminal`), and naming the chat with
+`--from orca_session_id:<id>` is refused
+(`session_caller_chat_not_declarable`), even for the caller's own id.
+`assertOrca` rejects every `--from`, so prflow cannot send as another session
+or act on another pane's mailbox.
 
 Without a sender, prflow never mails and never interrupts:
 

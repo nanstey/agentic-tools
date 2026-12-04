@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { run as runProcess, withoutTokens } from "../../../../lib/runtime.ts";
+import { orcaCli, run as runProcess, withoutTokens } from "../../../../lib/runtime.ts";
 import type { CmdResult } from "../../../../lib/runtime.ts";
 export type { CmdResult } from "../../../../lib/runtime.ts";
 
@@ -40,10 +40,10 @@ export function gitEnv(base: NodeJS.ProcessEnv, extra?: Record<string, string>):
   return { ...env, ...extra };
 }
 
-/** Real dependencies. `orca-ide`, never bare `orca` (the GNOME screen reader on some desktops). */
+/** Real dependencies. Orca runs as `$ORCA_CLI_COMMAND`, else `orca-ide` (`orcaCli`), never bare `orca`. */
 export function realDeps(): Deps {
   return {
-    orcaRepos: () => runProcess("orca-ide", ["repo", "list", "--json"], process.env, undefined, CHILD_TIMEOUT_MS),
+    orcaRepos: () => runProcess(orcaCli(process.env), ["repo", "list", "--json"], process.env, undefined, CHILD_TIMEOUT_MS),
     async git(cwd, args, extra) {
       const { timeoutMs, signal } = gitLimits(args);
       return runProcess("git", args, gitEnv(process.env, extra), cwd, timeoutMs, signal);

@@ -62,7 +62,7 @@ Quiet successes print nothing. A paused or overlapping run exits 0 with no outpu
 - Git children run without `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, and the other location variables a git hook sets, so each command acts on the checkout it names.
 - Never reset, stash, rebase, check out, clean, push, force, remove git locks, or fetch other branches or remotes.
 - Never run `gh auth switch` or write credentials.
-- Use `orca-ide`, never bare `orca` (the GNOME screen reader on some desktops).
+- Run Orca as `$ORCA_CLI_COMMAND` when Orca set it, else `orca-ide`; never bare `orca` (the GNOME screen reader on some desktops).
 - Never create, edit, or remove scheduler jobs unless the user asks.
 
 ## Output Style

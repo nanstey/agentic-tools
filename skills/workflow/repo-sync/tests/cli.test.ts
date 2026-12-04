@@ -184,12 +184,26 @@ describe("repo-sync entrypoint", () => {
     writeFileSync(join(bin, "orca-ide"), `#!/bin/sh\n[ "$1 $2 $3" = "repo list --json" ] || exit 9\ncat '${list}'\n`);
     chmodSync(join(bin, "orca-ide"), 0o755);
     const out = execFileSync(process.execPath, [join(import.meta.dirname, "..", "scripts", "repo-sync.ts"), "run", "--dry-run"], {
-      env: { ...process.env, ...env, PATH: `${bin}:${process.env.PATH}` },
+      env: { ...process.env, ...env, PATH: `${bin}:${process.env.PATH}`, ORCA_CLI_COMMAND: "" },
       encoding: "utf8",
     });
     assert.match(out, /^repo-sync dry run/);
     assert.match(out, /missing-checkout  failed \(error\)/);
     assert.ok(!existsSync(state));
+  });
+
+  it("runs Orca's own CLI from ORCA_CLI_COMMAND when Orca set it", () => {
+    const { dir, env } = setup();
+    const list = join(dir, "list.json");
+    writeFileSync(list, LIST([join(dir, "missing-checkout")]));
+    const shim = join(dir, "orca-shim");
+    writeFileSync(shim, `#!/bin/sh\n[ "$1 $2 $3" = "repo list --json" ] || exit 9\ncat '${list}'\n`);
+    chmodSync(shim, 0o755);
+    const out = execFileSync(process.execPath, [join(import.meta.dirname, "..", "scripts", "repo-sync.ts"), "run", "--dry-run"], {
+      env: { ...process.env, ...env, PATH: "/usr/bin:/bin", ORCA_CLI_COMMAND: shim },
+      encoding: "utf8",
+    });
+    assert.match(out, /missing-checkout  failed \(error\)/);
   });
 });
 
