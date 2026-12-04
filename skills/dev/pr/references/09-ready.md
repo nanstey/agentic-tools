@@ -1,6 +1,6 @@
 # PR ready
 
-Convert a draft PR to ready only after current gates pass. For a draft created by the active run's own changes, use `pr restore-ready [target] --run <id> --judged description-staleness=pass --judged ui-evidence=pass --judged claims-verification-evidence=pass` instead. See [lifecycle](00-lifecycle.md) and [policy](_policy.md#required-checks).
+Convert a draft PR to ready only after current gates pass. For a draft created by the active run's own changes, use `pr restore-ready [target] --run <id> --judged description-staleness=pass --judged ui-evidence=pass --judged claims-verification-evidence=pass` instead. If trusted policy establishes that no checks are required, include `--policy-proof <text>`; the reason is recorded in the run. Zero observed checks alone never pass. See [lifecycle](00-lifecycle.md) and [policy](_policy.md#required-checks).
 
 ## Inputs
 
