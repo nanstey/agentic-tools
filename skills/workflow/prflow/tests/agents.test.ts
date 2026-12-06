@@ -317,7 +317,7 @@ describe("agent dispatch: live", () => {
   it("without Orca mail: briefs a fresh Pi next to an idle session, never mails, and skips the nudge", async () => {
     const { w, s } = setup(CI_PR, { noMail: true, terminals: { [WT]: [term("term_a", "t1", T0 - 60 * MIN)] }, agents: [agent("s1", "t1", "done", T0 - 60 * MIN)] });
     const out = (await runTick(w, s, { live: true })).stdout;
-    assert.match(out, /dispatched Acme\/x#1 ci #1: brief ci v4: launch a fresh Pi session in \/w\/x1/);
+    assert.match(out, /dispatched Acme\/x#1 ci #1: brief ci v5: launch a fresh Pi session in \/w\/x1/);
     assert.deepEqual(w.effects, [`launch ${WT}`]);
     assert.equal(s.dispatch(1)?.sessionHandle, "term_new1");
 
