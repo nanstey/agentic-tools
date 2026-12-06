@@ -1,0 +1,70 @@
+{
+  "scope": {
+    "extensions": [
+      ".ts",
+      ".mjs",
+      ".js",
+      ".sh",
+      ".py"
+    ],
+    "excluded": [
+      ".plans/",
+      "docs/reports/",
+      "*/tests/fixtures/",
+      "*/fixtures/",
+      "node_modules/",
+      "vendor/",
+      "dist/",
+      "build/",
+      ".git/",
+      "target/",
+      "__pycache__/",
+      ".venv/",
+      "*.patch",
+      "*.min.*"
+    ],
+    "code_files": 173,
+    "functions": 2519
+  },
+  "lizard_version": "1.17.31",
+  "thresholds": {
+    "ccn": 10,
+    "nloc": 60,
+    "params": 5,
+    "file_lines": 500,
+    "cognitive": 15,
+    "nesting": 4
+  },
+  "complexity": {
+    "ccn": 56,
+    "nloc": 6,
+    "params": 19,
+    "file_lines": 7,
+    "cognitive_js": 63,
+    "cognitive_python": 2,
+    "nesting_js": 4,
+    "nesting_python": 2,
+    "npath": null
+  },
+  "lint": {
+    "bash_syntax": 0,
+    "shellcheck": 84,
+    "ruff": 11,
+    "json": 0,
+    "javascript_syntax": 0
+  },
+  "notes": {
+    "nesting": "Measured with Oxlint eslint/max-depth for JS/TS and Ruff PLR1702 for Python.",
+    "cognitive": "Measured with Biome noExcessiveCognitiveComplexity for JS/TS and Complexipy for Python.",
+    "npath": "Not measured: no maintained NPath tool was found for JS/TS, Python, or shell.",
+    "tools": {
+      "lizard": "1.17.31",
+      "biome": "2.6.10",
+      "oxlint": "1.96.0",
+      "complexipy": "9.0.0",
+      "ruff": "0.17.6",
+      "shellcheck": "0.11.0"
+    },
+    "lint": "ShellCheck and Ruff counts measured locally at their pinned versions."
+  }
+}
