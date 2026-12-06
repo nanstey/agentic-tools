@@ -29,7 +29,8 @@ export async function restoreReady(pr: Snapshot, runId: string, args: string[], 
   for (const gate of ["description-staleness", "ui-evidence", "claims-verification-evidence"] as const) {
     if (judgments.get(gate) !== true) blocked("ready restoration evidence", `${gate} is not confirmed passing`, `--judged ${gate}=pass after validating the current PR`);
   }
-  const facts = await lifecycleFacts(pr, args, runner, async () => ({ requested: [] }));
+  // ui-evidence is required as an explicit --judged pass above, so Jev is never asked here.
+  const facts = await lifecycleFacts(pr, args, runner, async () => ({ requested: [] }), { ask: async () => null });
   facts.isDraft = false;
   facts.addressedReviewers = false;
   facts.checksObserved = true;

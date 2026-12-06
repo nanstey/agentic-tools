@@ -1,3 +1,4 @@
+import type { SystemOneRecord } from "./ui-evidence.ts";
 export interface LifecycleFacts {
   resolved?: boolean; exists?: boolean; unpushed?: boolean; dirtyValidated?: boolean;
   placeholder?: boolean; staleDescription?: boolean | null; uiChangedNoScreenshots?: boolean;
@@ -5,6 +6,8 @@ export interface LifecycleFacts {
   requiredCheckFailedOrMissing?: boolean | null; packetComplete?: boolean; docsOnlyClean?: boolean;
   unresolvedThreads?: number; addressedReviewers?: boolean; claimsUnverified?: boolean;
   isDraft?: boolean; requiredCheckPolicyKnown?: boolean; judgment?: string;
+  /** System One answers behind any fact above; reported with `pr next` output, never read by nextPhase. */
+  systemOne?: SystemOneRecord[];
 }
 export interface RunState { phase0Complete?: boolean; reviewReportComplete?: boolean; automerge?: boolean; owner?: "own" | "other" | "fork" }
 export const PHASE_NAMES = ["Resolve", "Create", "Publish", "Describe", "Sync", "CI", "Review", "Threads", "Verify", "Ready", "Merge"] as const;
