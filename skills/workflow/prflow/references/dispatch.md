@@ -182,7 +182,8 @@ launched|working:
   agent waits on a person, is
   blocked outside, or finished  -> needs-decision; stays open (lease renewed)
                                    until the PR or the session changes, at
-                                   most 24h, then the ladder above
+                                   most 24h (one lease for finished),
+                                   then the ladder above
   session closed, unfinished    -> stale
   busy busyWaitMinutes after
   the brief                     -> stale (done if the PR moved on); the retry
@@ -241,22 +242,33 @@ last_message }`. Labels: `finished`, `needs_input`, `blocked_external`,
 | Answer | Effect |
 | --- | --- |
 | `needs_input` or `blocked_external`, confidence ≥ 0.8 | `needs-decision` once with the label, the ceiling time, and the last message; no nudge, no stale, no retry |
-| `finished`, confidence ≥ 0.8 | `needs-decision` "agent reports done but the PR did not change"; same as above |
+| `finished`, confidence ≥ 0.8 | `needs-decision` "agent reports done but the PR did not change"; same as above, for one lease at most |
 | `incomplete`, lower confidence, no answer | The ladder as before |
 
 A parked dispatch stays open and its lease is renewed each tick. It settles as
 usual when the PR moves on. New session activity is judged again on the next
-idle. `prflow recover <id>` retries it by hand.
+idle. `prflow recover <id>` retries it by hand. The In flight row and
+`prflow status` show `waiting on you until <time>` in place of the state while
+it is parked (`parkedUntil` in `--json`).
 
 A park has a ceiling of 24 hours (`IDLE_PARK_CEILING_MS`), counted from the
-attempt's first park; the `needs-decision` detail gives the time it ends. From
-then on the attempt is never parked again and the judge is not asked: the
-ladder nudges, then marks the dispatch stale, and the retry starts a new attempt
-with its own ceiling. `maxAttempts` still bounds the whole dispatch.
+attempt's first park; a later park in the same attempt keeps that end. A
+`finished` park ends one lease after it (a push or reply that did not land is
+better nudged soon). The `needs-decision` detail gives the end time. From then
+on the attempt is never parked again and the judge is not asked: the ladder
+nudges, then marks the dispatch stale, and the retry starts a new attempt with
+its own ceiling. `maxAttempts` still bounds the whole dispatch.
 
-Each judgment is a ledger row (`ref` `idle-check:<dispatch>:<attempt>:<activity>`,
-detail `idle-check v1: <label> <confidence>; <effect>`, plus `; ceiling <time>`
-for a park), so one idle state is judged once.
+A parked dispatch keeps its `maxOpen` slot (reviewers count too). With
+`maxAttempts` 3 and an agent that asks the same question each time, one
+dispatch can hold a slot for about 72 hours.
+
+Each judgment is a ledger row (`ref`
+`idle-check:<dispatch>:<attempt>:<brief sent at>:<activity>`, detail
+`idle-check v1: <label> <confidence>; <effect>`, plus `; ceiling <ISO time>`
+for a park), so one idle state is judged once. The brief's send time is in the
+`ref` because `prflow recover` reuses attempt numbers: a recovered retry starts
+with no park and a fresh ceiling.
 
 The judge is `lib/system-one.ts`. With no `TYPESAFE_API_KEY`, with
 `AGENTIC_TOOLS_SYSTEM_ONE=0`, on an empty last message, or when the call fails,

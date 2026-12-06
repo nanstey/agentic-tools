@@ -7,6 +7,7 @@ import { loadTemplates, makeAgentFlow } from "../scripts/agents.ts";
 import { SKILL_DIR } from "../scripts/config.ts";
 import { IDLE_CHECK_VERSION, IDLE_PARK_CEILING_MS, IDLE_QUESTION, idleVerdict, type IdleLabel } from "../scripts/core/idle-check.ts";
 import type { Store } from "../scripts/store.ts";
+import { recover, renderStatus, status } from "../scripts/commands.ts";
 import { tick } from "../scripts/tick.ts";
 import { prResponse, run, ok } from "./fixtures.ts";
 import { cfg, fakeTickDeps, MIN, T0, tempStore, world, type World } from "./state-helpers.ts";
@@ -140,7 +141,7 @@ describe("idle-session check: monitor", () => {
     const out = await briefedThenIdle(w, s, judge, msg);
     const parkedAt = w.clock;
     assert.match(out, /or the 24h ceiling at 2026-01-13 17:10Z, then resumes the nudge ladder/);
-    assert.match(s.ledger(KEY).find((r) => r.outcome === "needs-decision")?.detail ?? "", /; ceiling 2026-01-13 17:10Z$/);
+    assert.match(s.ledger(KEY).find((r) => r.outcome === "needs-decision")?.detail ?? "", /; ceiling 2026-01-13T17:10:00.000Z$/);
 
     // Just before the ceiling: still parked, lease kept, no nudge.
     w.clock = parkedAt + IDLE_PARK_CEILING_MS - MIN;
@@ -164,12 +165,89 @@ describe("idle-session check: monitor", () => {
     assert.equal(events(s).filter((e) => e.startsWith("needs-decision")).length, 1);
   });
 
-  it("asks when the agent says it finished but the PR did not change", async () => {
+  it("asks when the agent says it finished but the PR did not change, for one lease, then nudges", async () => {
     const { w, s } = setup();
     const msg = CASES[0]?.message ?? "";
-    const out = await briefedThenIdle(w, s, fakeJudge({ [msg]: CASES[0]?.answer ?? null }), msg);
-    assert.match(out, /needs-decision Acme\/x#1 ci #1: agent reports done but the PR did not change \(idle-check v1: finished 0\.99\)/);
+    const judge = fakeJudge({ [msg]: CASES[0]?.answer ?? null });
+    const out = await briefedThenIdle(w, s, judge, msg);
+    const lease = cfg({ maxAttempts: 2 }).rails.leaseMinutes * MIN;
+    const end = new Date(w.clock + lease).toISOString();
+    assert.match(out, new RegExp(`needs-decision Acme/x#1 ci #1: agent reports done but the PR did not change \\(idle-check v1: finished 0\\.99\\); .*or one lease, until ${end.slice(0, 16).replace("T", " ")}Z, then resumes the nudge ladder`));
+    assert.match(out, /\| waiting on you until /);
     assert.deepEqual(w.effects, ["send term_a"]);
+    const parkedAt = w.clock;
+
+    w.clock = parkedAt + lease - MIN;
+    await runTick(w, s, judge);
+    assert.equal(s.dispatch(1)?.nudgedAt, null);
+    assert.deepEqual(w.effects, ["send term_a"]);
+
+    w.clock = parkedAt + lease;
+    const nudged = (await runTick(w, s, judge)).stdout;
+    assert.match(nudged, /nudged Acme\/x#1 ci #1: idle with ci unfinished/);
+    assert.deepEqual(w.effects, ["send term_a", "send term_a"]);
+    assert.equal(judge.calls.length, 1);
+  });
+
+  it("a second park within the ceiling keeps the first park's end", async () => {
+    const { w, s } = setup();
+    const ask = CASES[1]?.message ?? "";
+    const again = "I still need your call: drop the deprecated flag, or keep it behind a config option?";
+    const judge = fakeJudge({ [ask]: CASES[1]?.answer ?? null, [again]: choice("needs_input", 0.95) });
+    await briefedThenIdle(w, s, judge, ask);
+    const parkedAt = w.clock;
+    const end = new Date(parkedAt + IDLE_PARK_CEILING_MS).toISOString();
+
+    // New activity 15 minutes in, then idle with the same kind of question: parked again, same end.
+    w.clock += 15 * MIN;
+    w.agents = [agent("working", w.clock - MIN, ask)];
+    await runTick(w, s, judge);
+    w.clock += 10 * MIN;
+    w.agents = [agent("done", w.clock - MIN, again)];
+    const out = (await runTick(w, s, judge)).stdout;
+    assert.equal(judge.calls.length, 2, events(s).join("\n"));
+    assert.equal(events(s).filter((e) => e.startsWith("needs-decision")).length, 2);
+    assert.match(out, new RegExp(`ceiling at ${end.slice(0, 16).replace("T", " ")}Z`), events(s).join("\n"));
+    assert.match(s.ledger(KEY).filter((r) => r.outcome === "needs-decision").at(-1)?.detail ?? "", new RegExp(`; ceiling ${end.replace(/\./g, "\\.")}$`));
+    assert.match(renderStatus(status(s, w.clock)), new RegExp(`\\| waiting on you until ${end.slice(0, 16).replace("T", " ")}Z \\|`));
+
+    // Ticks keep the park; at the first park's ceiling the ladder nudges.
+    while (w.clock < parkedAt + IDLE_PARK_CEILING_MS - 30 * MIN) {
+      w.clock += 30 * MIN;
+      await runTick(w, s, judge);
+    }
+    assert.equal(s.dispatch(1)?.nudgedAt, null);
+    w.clock = parkedAt + IDLE_PARK_CEILING_MS;
+    const nudged = (await runTick(w, s, judge)).stdout;
+    assert.match(nudged, /nudged Acme\/x#1 ci #1/);
+    assert.doesNotMatch(nudged, /waiting on you/);
+    assert.equal(status(s, w.clock).openDispatches[0]?.parkedUntil, null);
+    assert.equal(judge.calls.length, 2);
+  });
+
+  it("prflow recover after a park starts a fresh attempt that can park again", async () => {
+    const { w, s } = setup();
+    const ask = CASES[1]?.message ?? "";
+    const judge = fakeJudge({ [ask]: CASES[1]?.answer ?? null });
+    await briefedThenIdle(w, s, judge, ask);
+    assert.equal(s.dispatch(1)?.attempts, 1);
+
+    // Past the first attempt's ceiling, the user recovers it by hand.
+    w.clock += IDLE_PARK_CEILING_MS + 60 * MIN;
+    recover(s, w.clock, 1);
+    await runTick(w, s, judge);
+    assert.equal(s.dispatch(1)?.attempts, 1);
+    const sends = w.effects.length;
+    assert.ok(sends > 1, `retry briefed a session: ${w.effects.join(", ")}`);
+
+    // The retry idles with the same question: judged and parked again, not nudged.
+    w.clock += 10 * MIN;
+    w.agents = [{ ...agent("done", w.clock - MIN, ask), orcaSessionId: "s2", paneKey: "tab1:l" }];
+    const out = (await runTick(w, s, judge)).stdout;
+    assert.equal(judge.calls.length, 2, `${w.effects.join(", ")}\n${events(s).join("\n")}`);
+    assert.match(out, /needs-decision Acme\/x#1 ci #1: agent is waiting for input from a person/);
+    assert.doesNotMatch(out, /nudged/);
+    assert.equal(w.effects.length, sends);
   });
 
   it("a low-confidence or incomplete answer keeps the nudge, recorded in the ledger", async () => {

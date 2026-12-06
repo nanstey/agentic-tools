@@ -4,7 +4,13 @@ import { isOpen } from "./core/rails.ts";
 import { finishDispatch, pauseItem } from "./dispatch.ts";
 import type { Delivery } from "./delivery.ts";
 import type { Store } from "./store.ts";
-import { inFlightRow, META } from "./tick.ts";
+import { idleParks, inFlightRow, META } from "./tick.ts";
+
+function openWithParks(store: Store, now: number) {
+  const open = store.openDispatches();
+  const parked = idleParks(store, open, now);
+  return open.map((d) => [d, parked.get(d.id) ?? null] as const);
+}
 
 export function status(store: Store, now: number) {
   const lastScanAt = store.getMeta(META.lastScanAt);
@@ -25,8 +31,9 @@ export function status(store: Store, now: number) {
     },
     lastScanAt: lastScanAt !== null ? new Date(Number(lastScanAt)).toISOString() : null,
     items: lastScanAt !== null ? store.currentItems(Number(lastScanAt)) : store.pausedItems(),
-    openDispatches: store.openDispatches().map((d) => ({
+    openDispatches: openWithParks(store, now).map(([d, parkedUntil]) => ({
       ...d,
+      parkedUntil: parkedUntil !== null ? new Date(parkedUntil).toISOString() : null,
       leaseExpiresAt: d.leaseUntil !== null ? new Date(d.leaseUntil).toISOString() : null,
     })),
   };
@@ -43,7 +50,7 @@ export function renderStatus(s: Omit<ReturnType<typeof status>, "openDispatches"
   lines.push(`items: ${s.items.length}, open dispatches: ${s.openDispatches.length}, paused items: ${s.pausedItems.length}`);
   for (const d of s.openDispatches) {
     const next = d.delivery ? ` | next tick: ${d.delivery.deliverable === null ? "unknown" : d.delivery.deliverable ? "delivers" : "waits"} (${d.delivery.why})` : "";
-    lines.push(`${inFlightRow(d, Date.parse(s.now))}${next}`);
+    lines.push(`${inFlightRow(d, Date.parse(s.now), d.parkedUntil ? Date.parse(d.parkedUntil) : null)}${next}`);
   }
   for (const p of s.pausedItems) lines.push(`- ${p.item} paused: ${p.reason ?? ""}`);
   return lines.join("\n");

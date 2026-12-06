@@ -14,7 +14,8 @@ export const IDLE_CHECK_VERSION = "idle-check v1";
 /**
  * Longest a dispatch attempt stays parked as `needs-decision`, counted from its
  * first park. After it the attempt is never parked again and the nudge/stale
- * ladder runs as if no judge were set.
+ * ladder runs as if no judge were set. A `finished` park ends sooner, after one
+ * lease (`idleParkEnd`).
  */
 export const IDLE_PARK_CEILING_MS = 24 * 60 * 60 * 1000;
 
@@ -71,3 +72,64 @@ export function idleVerdict(answer: Answer | null | undefined): IdleVerdict {
 
 /** `idle-check v1: needs_input 0.97`, for event and ledger detail. */
 export const idleNote = (v: IdleVerdict): string => `${IDLE_CHECK_VERSION}: ${v.label ?? "no answer"}${v.confidence === null ? "" : ` ${v.confidence.toFixed(2)}`}`;
+
+/** The fields of a dispatch that identify one attempt and its last seen activity. */
+export interface IdleAttempt {
+  id: number;
+  attempts: number;
+  /** When the brief went out; `prflow recover` reuses attempt numbers, so this tells attempts apart. */
+  sentAt: number | null;
+  seenAt: number | null;
+}
+
+/** A ledger row as the idle check reads it. */
+export interface IdleRow {
+  at: number;
+  outcome: string;
+  detail?: string | null;
+  ref?: string | null;
+}
+
+/** Ledger `ref` prefix shared by every judgment in one attempt; the activity time follows. */
+export const idleAttemptRef = (d: IdleAttempt): string => `idle-check:${d.id}:${d.attempts}:${d.sentAt ?? 0}:`;
+
+/** `; ceiling <ISO time>` at the end of a park's ledger detail. */
+export const idleCeilingNote = (end: number): string => `; ceiling ${new Date(end).toISOString()}`;
+
+const CEILING = /; ceiling (\S+)$/;
+
+/**
+ * When the park of a new `label` answer ends, given the attempt's earlier rows:
+ * the first park plus `IDLE_PARK_CEILING_MS`, and for `finished` (a push or
+ * reply that did not land) no later than one lease from `now`. Never later than
+ * an earlier park's end.
+ */
+export function idleParkEnd(rows: IdleRow[], label: IdleLabel, now: number, leaseMs: number): number {
+  const parks = rows.filter((r) => r.outcome === "needs-decision");
+  let end = (parks[0]?.at ?? now) + IDLE_PARK_CEILING_MS;
+  const prev = idleRecordedEnd(rows);
+  if (prev !== null) end = Math.min(end, prev);
+  return label === "finished" ? Math.min(end, now + leaseMs) : end;
+}
+
+/** The end recorded on the attempt's latest park, or `null` with no park. */
+export function idleRecordedEnd(rows: IdleRow[]): number | null {
+  const last = rows.filter((r) => r.outcome === "needs-decision").at(-1);
+  const m = last?.detail ? CEILING.exec(last.detail) : null;
+  const end = m?.[1] ? Date.parse(m[1]) : NaN;
+  return Number.isFinite(end) ? end : last ? last.at + IDLE_PARK_CEILING_MS : null;
+}
+
+/**
+ * When the dispatch's current park ends, or `null` when it is not parked: its
+ * attempt's latest judgment is a park of the activity last seen, and the park
+ * has not reached its end. `rows` are the item's ledger rows.
+ */
+export function idleParkedUntil(d: IdleAttempt, rows: IdleRow[], now: number): number | null {
+  const prefix = idleAttemptRef(d);
+  const mine = rows.filter((r) => r.ref?.startsWith(prefix));
+  const last = mine.at(-1);
+  if (!last || last.outcome !== "needs-decision" || last.ref !== `${prefix}${d.seenAt ?? 0}`) return null;
+  const end = idleRecordedEnd(mine);
+  return end !== null && now < end ? end : null;
+}
