@@ -4,6 +4,7 @@
  * changed. Empty when nothing happened. Exit 1 on failure.
  */
 import type { BlockedFile } from "../../../../lib/blocked.ts";
+import type { Judge } from "../../../../lib/system-one.ts";
 import type { Config } from "./core/config.ts";
 import { renderEvent } from "./core/events.ts";
 import { backoffMs } from "./core/rails.ts";
@@ -15,6 +16,8 @@ import type { SearchHit } from "./adapters/gh.ts";
 import type { Dispatch, ItemRow, Store } from "./store.ts";
 
 export interface TickDeps extends Deps {
+  /** Advisory System One (Jev) judgments; absent or answering `null` keeps behaviour without System One. */
+  judge?: Judge;
   /** Milliseconds since the epoch. */
   now(): number;
   /**
