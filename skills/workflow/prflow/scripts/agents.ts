@@ -23,6 +23,10 @@
  * - Done when the session is idle (or gone) and the PR moved on (new head,
  *   new feedback version, trigger gone, or PR no longer listed):
  *   `session-finished` with the session's last message.
+ * - Idle-session check (System One, optional): before each ladder step, an
+ *   idle session whose last message asks for input, reports an outside
+ *   blocker, or claims it finished with the PR unchanged is reported as
+ *   `needs-decision` and left open instead (`idleCheck`).
  * - Recovery ladder: idle with the work unfinished -> one nudge; idle again,
  *   closed, still busy `busyWaitMinutes` after the brief, or lease expired -> `stale`;
  *   the next tick retries with a fresh session; after `maxAttempts` the
@@ -54,6 +58,7 @@ import {
   type Template,
 } from "./core/brief.ts";
 import { summarizeChecks } from "./core/classify.ts";
+import { IDLE_PARK_CEILING_TEXT, IDLE_QUESTION, idleAttemptRef, idleCeilingNote, idleNote, idleParkEnd, idleRecordedEnd, idleState, idleVerdict } from "./core/idle-check.ts";
 import { checkState } from "../../../../lib/pr-state.ts";
 import { projectFor, type Config } from "./core/config.ts";
 import { leaseExpired, leaseUntil, MINUTE_MS } from "./core/rails.ts";
@@ -601,6 +606,8 @@ export async function monitorOne(c: Ctx, d: Dispatch, rules: MonitorRules): Prom
     return;
   }
   if (moved) return done(moved, s);
+  // Before a ladder step, read what the session said: a question or blocker goes to the user instead.
+  if ((d.nudgedAt === null || activity > d.nudgedAt) && (await idleCheck(c, d, s, activity))) return;
   if (d.nudgedAt === null) {
     const text = rules.nudge();
     if (c.dryRun || text === null) return;
@@ -617,6 +624,67 @@ export async function monitorOne(c: Ctx, d: Dispatch, rules: MonitorRules): Prom
     return;
   }
   if (activity > d.nudgedAt) stale("idle again after a nudge with the work unfinished", s.handle, s.lastMessage);
+}
+
+/**
+ * Ask System One what an idle session's last message says about the brief
+ * (`core/idle-check.ts`). `true`: the session waits on a person, is blocked
+ * outside its control, or says it finished with the PR unchanged, so the
+ * dispatch stays open as `needs-decision` (lease renewed each tick) until the
+ * PR moves, the session shows new activity, or `prflow recover`, and at most
+ * `IDLE_PARK_CEILING_MS` after the attempt's first park (one lease for
+ * `finished`); then the ladder runs. Each judgment is a ledger row keyed by
+ * dispatch, attempt, brief send time, and activity, so one idle state is judged
+ * once and a recovered retry starts fresh. No judge, an empty message, no
+ * answer, or a low-confidence one: `false`, today's ladder. Dry run only
+ * announces the label.
+ */
+async function idleCheck(c: Ctx, d: Dispatch, s: PiSession, activity: number): Promise<boolean> {
+  const { store, ctx } = c;
+  const now = ctx.now;
+  const last = (s.lastMessage ?? "").trim();
+  if (!c.deps.judge || !isAgentKind(d.kind) || !last) return false;
+  const attempt = idleAttemptRef(d);
+  const ref = `${attempt}${activity}`;
+  const keep = () => {
+    store.patchDispatch(d.id, { lastMessage: s.lastMessage, leaseUntil: leaseUntil(ctx.rails, now) }, now);
+    return true;
+  };
+  // Once the attempt's park has ended, the ladder runs and the judge is not asked again.
+  const rows = c.dryRun ? [] : store.ledger(d.item).filter((r) => r.ref?.startsWith(attempt));
+  const ended = idleRecordedEnd(rows);
+  if (ended !== null && now >= ended) return false;
+  if (c.dryRun) {
+    if (store.hasLedgerRef(`dry-run:${ref}`)) return false;
+  } else {
+    const prior = rows.find((r) => r.ref === ref);
+    if (prior) return prior.outcome === "needs-decision" ? keep() : false;
+  }
+  const answers = await c.deps.judge.ask(idleState(d.kind, last), { idle: IDLE_QUESTION });
+  const v = idleVerdict(answers?.idle);
+  if (v.label === null) return false;
+  const note = idleNote(v);
+  const row = { item: d.item, version: d.version, kind: d.kind as Kind };
+  if (c.dryRun) {
+    const would = v.act === "ask" ? `ask the user (${v.why}) instead of the nudge or retry` : "follow the nudge ladder";
+    once(store, now, `dry-run:${ref}`, "dry-run", { type: "dry-run", ...row, detail: `idle session ${s.handle}: ${note}; would ${would}; last message: ${short(last, 200)}` });
+    return false;
+  }
+  if (v.act === "ladder") {
+    store.addLedger({ at: now, ...row, outcome: "idle-check", detail: `${note}; nudge ladder`, dispatchId: d.id, source: "prflow", ref });
+    return false;
+  }
+  const end = idleParkEnd(rows, v.label, now, leaseUntil(ctx.rails, now) - now);
+  const until = `${new Date(end).toISOString().slice(0, 16).replace("T", " ")}Z`;
+  const limit = v.label === "finished" ? `one lease, until ${until}` : `the ${IDLE_PARK_CEILING_TEXT} ceiling at ${until}`;
+  store.addLedger({ at: now, ...row, outcome: "needs-decision", detail: `${note}; ${v.why}${idleCeilingNote(end)}`, dispatchId: d.id, source: "prflow", ref });
+  store.appendEvent(now, {
+    ...ev(d),
+    type: "needs-decision",
+    sessionHandle: s.handle,
+    detail: `${v.why} (${note}); prflow will not nudge or retry until the PR or session changes, \`prflow recover ${d.id}\`, or ${limit}, then resumes the nudge ladder; last message: ${short(last, 200)}`,
+  });
+  return keep();
 }
 
 /** The agent flow's monitor (before reconcile) and act (after the safe actions). */

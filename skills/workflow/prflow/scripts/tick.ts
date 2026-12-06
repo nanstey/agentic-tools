@@ -7,6 +7,7 @@ import type { BlockedFile } from "../../../../lib/blocked.ts";
 import type { Judge } from "../../../../lib/system-one.ts";
 import type { Config } from "./core/config.ts";
 import { renderEvent } from "./core/events.ts";
+import { idleParkedUntil } from "./core/idle-check.ts";
 import { backoffMs } from "./core/rails.ts";
 import { changeNote, renderTickReport, snapshotOf, sortItems, tickFingerprint, type Snapshot } from "./core/report.ts";
 import type { Classification } from "../../../../lib/pr/types.ts";
@@ -162,10 +163,21 @@ export function age(ms: number): string {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`;
 }
 
-/** In flight row: item, kind, session handle, state, age, lease, attempt. */
-export function inFlightRow(d: Dispatch, now: number): string {
+/** Open dispatches parked by the idle-session check, with when each park ends. */
+export function idleParks(store: Store, open: Dispatch[], now: number): Map<number, number> {
+  const parked = new Map<number, number>();
+  for (const d of open) {
+    const until = idleParkedUntil(d, store.ledger(d.item), now);
+    if (until !== null) parked.set(d.id, until);
+  }
+  return parked;
+}
+
+/** In flight row: item, kind, session handle, state (or a park's end), age, lease, attempt. */
+export function inFlightRow(d: Dispatch, now: number, parkedUntil: number | null = null): string {
   const lease = d.leaseUntil !== null ? `lease until ${hhmm(d.leaseUntil)}` : "no lease";
-  return `- ${d.item} ${d.kind} #${d.id} | session ${d.sessionHandle ?? "none"} | ${d.state} | age ${age(now - d.createdAt)} | ${lease} | attempt ${d.attempts}`;
+  const state = parkedUntil !== null ? `waiting on you until ${new Date(parkedUntil).toISOString().slice(0, 16).replace("T", " ")}Z` : d.state;
+  return `- ${d.item} ${d.kind} #${d.id} | session ${d.sessionHandle ?? "none"} | ${state} | age ${age(now - d.createdAt)} | ${lease} | attempt ${d.attempts}`;
 }
 
 export function pausedRow(i: ItemRow): string {
@@ -178,20 +190,20 @@ export function pausedRow(i: ItemRow): string {
  * changed since then, and `waiting` items may keep a review request counted
  * (`tickFingerprint`).
  */
-export function tickReport(actionable: Classification[], open: Dispatch[], paused: ItemRow[], now: number, prev: Snapshot | null = null, waiting: Classification[] = []) {
+export function tickReport(actionable: Classification[], open: Dispatch[], paused: ItemRow[], now: number, prev: Snapshot | null = null, waiting: Classification[] = [], parked: Map<number, number> = new Map()) {
   const changes = new Map<string, string>();
   for (const c of actionable) {
     const note = changeNote(prev, c);
     if (note) changes.set(c.key.toLowerCase(), note);
   }
   const text = renderTickReport(actionable, {
-    inFlight: open.map((d) => inFlightRow(d, now)),
+    inFlight: open.map((d) => inFlightRow(d, now, parked.get(d.id) ?? null)),
     paused: paused.map(pausedRow),
     changes,
   });
   const fp = [
     tickFingerprint(actionable, waiting, prev),
-    ...open.map((d) => `dispatch ${d.id} ${d.state} ${d.attempts} ${d.sessionHandle ?? ""}`),
+    ...open.map((d) => `dispatch ${d.id} ${parked.has(d.id) ? "parked" : d.state} ${d.attempts} ${d.sessionHandle ?? ""}`),
     ...paused.map((i) => `paused ${i.key.toLowerCase()} ${i.pausedReason ?? ""}`),
   ]
     .filter(Boolean)
@@ -259,7 +271,9 @@ export async function tick(
     const actionable = sortItems(shown).filter((c) => c.kind !== "waiting");
     const prevFp = store.getMeta(META.reportFp);
     const prevRows = readSnapshot(store);
-    const report = tickReport(actionable, store.openDispatches(), store.pausedItems(), deps.now(), prevFp === null ? null : prevRows, shown.filter((c) => c.kind === "waiting"));
+    const open = store.openDispatches();
+    const reportAt = deps.now();
+    const report = tickReport(actionable, open, store.pausedItems(), reportAt, prevFp === null ? null : prevRows, shown.filter((c) => c.kind === "waiting"), idleParks(store, open, reportAt));
     const changed = report.fp !== (prevFp ?? "");
     const { events, offset } = store.readEventsFrom(Number(store.getMeta(META.eventsOffset) ?? 0));
     const parts: string[] = [];
