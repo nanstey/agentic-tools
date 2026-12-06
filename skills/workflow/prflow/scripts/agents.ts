@@ -58,7 +58,7 @@ import {
   type Template,
 } from "./core/brief.ts";
 import { summarizeChecks } from "./core/classify.ts";
-import { IDLE_QUESTION, idleNote, idleState, idleVerdict } from "./core/idle-check.ts";
+import { IDLE_PARK_CEILING_MS, IDLE_PARK_CEILING_TEXT, IDLE_QUESTION, idleNote, idleState, idleVerdict } from "./core/idle-check.ts";
 import { checkState } from "../../../../lib/pr-state.ts";
 import { projectFor, type Config } from "./core/config.ts";
 import { leaseExpired, leaseUntil, MINUTE_MS } from "./core/rails.ts";
@@ -631,10 +631,11 @@ export async function monitorOne(c: Ctx, d: Dispatch, rules: MonitorRules): Prom
  * (`core/idle-check.ts`). `true`: the session waits on a person, is blocked
  * outside its control, or says it finished with the PR unchanged, so the
  * dispatch stays open as `needs-decision` (lease renewed each tick) until the
- * PR moves, the session shows new activity, or `prflow recover`. Each judgment
- * is a ledger row keyed by dispatch, attempt, and activity, so one idle state
- * is judged once. No judge, an empty message, no answer, or a low-confidence
- * one: `false`, today's ladder. Dry run only announces the label.
+ * PR moves, the session shows new activity, or `prflow recover`, and at most
+ * `IDLE_PARK_CEILING_MS` after the attempt's first park; then the ladder runs.
+ * Each judgment is a ledger row keyed by dispatch, attempt, and activity, so
+ * one idle state is judged once. No judge, an empty message, no answer, or a
+ * low-confidence one: `false`, today's ladder. Dry run only announces the label.
  */
 async function idleCheck(c: Ctx, d: Dispatch, s: PiSession, activity: number): Promise<boolean> {
   const { store, ctx } = c;
@@ -646,10 +647,15 @@ async function idleCheck(c: Ctx, d: Dispatch, s: PiSession, activity: number): P
     store.patchDispatch(d.id, { lastMessage: s.lastMessage, leaseUntil: leaseUntil(ctx.rails, now) }, now);
     return true;
   };
+  // The attempt's first park starts the ceiling; past it, the ladder runs and the judge is not asked.
+  const attempt = `idle-check:${d.id}:${d.attempts}:`;
+  const rows = c.dryRun ? [] : store.ledger(d.item).filter((r) => r.ref?.startsWith(attempt));
+  const firstPark = rows.find((r) => r.outcome === "needs-decision")?.at ?? null;
+  if (firstPark !== null && now - firstPark >= IDLE_PARK_CEILING_MS) return false;
   if (c.dryRun) {
     if (store.hasLedgerRef(`dry-run:${ref}`)) return false;
   } else {
-    const prior = store.ledger(d.item).find((r) => r.ref === ref);
+    const prior = rows.find((r) => r.ref === ref);
     if (prior) return prior.outcome === "needs-decision" ? keep() : false;
   }
   const answers = await c.deps.judge.ask(idleState(d.kind, last), { idle: IDLE_QUESTION });
@@ -666,12 +672,13 @@ async function idleCheck(c: Ctx, d: Dispatch, s: PiSession, activity: number): P
     store.addLedger({ at: now, ...row, outcome: "idle-check", detail: `${note}; nudge ladder`, dispatchId: d.id, source: "prflow", ref });
     return false;
   }
-  store.addLedger({ at: now, ...row, outcome: "needs-decision", detail: `${note}; ${v.why}`, dispatchId: d.id, source: "prflow", ref });
+  const until = `${new Date((firstPark ?? now) + IDLE_PARK_CEILING_MS).toISOString().slice(0, 16).replace("T", " ")}Z`;
+  store.addLedger({ at: now, ...row, outcome: "needs-decision", detail: `${note}; ${v.why}; ceiling ${until}`, dispatchId: d.id, source: "prflow", ref });
   store.appendEvent(now, {
     ...ev(d),
     type: "needs-decision",
     sessionHandle: s.handle,
-    detail: `${v.why} (${note}); prflow will not nudge or retry until the PR or session changes or \`prflow recover ${d.id}\`; last message: ${short(last, 200)}`,
+    detail: `${v.why} (${note}); prflow will not nudge or retry until the PR or session changes, \`prflow recover ${d.id}\`, or the ${IDLE_PARK_CEILING_TEXT} ceiling at ${until}, then resumes the nudge ladder; last message: ${short(last, 200)}`,
   });
   return keep();
 }

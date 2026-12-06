@@ -11,6 +11,16 @@ import type { Answer, Question } from "../../../../../lib/system-one.ts";
 /** Bump when the question or a criterion changes; recorded with every answer. */
 export const IDLE_CHECK_VERSION = "idle-check v1";
 
+/**
+ * Longest a dispatch attempt stays parked as `needs-decision`, counted from its
+ * first park. After it the attempt is never parked again and the nudge/stale
+ * ladder runs as if no judge were set.
+ */
+export const IDLE_PARK_CEILING_MS = 24 * 60 * 60 * 1000;
+
+/** `24h`, for event detail and docs. */
+export const IDLE_PARK_CEILING_TEXT = `${IDLE_PARK_CEILING_MS / (60 * 60 * 1000)}h`;
+
 /** Answers at or above this confidence change the ladder. */
 export const IDLE_CHECK_MIN_CONFIDENCE = 0.8;
 

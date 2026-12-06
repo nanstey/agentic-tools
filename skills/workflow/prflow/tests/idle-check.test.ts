@@ -5,7 +5,7 @@ import type { Answer, Judge, Question } from "../../../../lib/system-one.ts";
 import { makeAct, makeVerify } from "../scripts/actions.ts";
 import { loadTemplates, makeAgentFlow } from "../scripts/agents.ts";
 import { SKILL_DIR } from "../scripts/config.ts";
-import { IDLE_CHECK_VERSION, IDLE_QUESTION, idleVerdict, type IdleLabel } from "../scripts/core/idle-check.ts";
+import { IDLE_CHECK_VERSION, IDLE_PARK_CEILING_MS, IDLE_QUESTION, idleVerdict, type IdleLabel } from "../scripts/core/idle-check.ts";
 import type { Store } from "../scripts/store.ts";
 import { tick } from "../scripts/tick.ts";
 import { prResponse, run, ok } from "./fixtures.ts";
@@ -130,6 +130,38 @@ describe("idle-session check: monitor", () => {
     assert.deepEqual(w.effects, ["send term_a"]);
     assert.equal(events(s).filter((e) => e.startsWith("needs-decision")).length, 1);
     assert.equal(events(s).filter((e) => e.startsWith("session-stale")).length, 0);
+  });
+
+  it("parks for at most the 24h ceiling, then resumes the nudge ladder for the rest of the attempt", async () => {
+    assert.equal(IDLE_PARK_CEILING_MS, 24 * 60 * MIN);
+    const { w, s } = setup();
+    const msg = CASES[1]?.message ?? "";
+    const judge = fakeJudge({ [msg]: CASES[1]?.answer ?? null });
+    const out = await briefedThenIdle(w, s, judge, msg);
+    const parkedAt = w.clock;
+    assert.match(out, /or the 24h ceiling at 2026-01-13 17:10Z, then resumes the nudge ladder/);
+    assert.match(s.ledger(KEY).find((r) => r.outcome === "needs-decision")?.detail ?? "", /; ceiling 2026-01-13 17:10Z$/);
+
+    // Just before the ceiling: still parked, lease kept, no nudge.
+    w.clock = parkedAt + IDLE_PARK_CEILING_MS - MIN;
+    await runTick(w, s, judge);
+    assert.equal(s.dispatch(1)?.state, "working");
+    assert.equal(s.dispatch(1)?.nudgedAt, null);
+    assert.deepEqual(w.effects, ["send term_a"]);
+
+    // At the ceiling: the ladder nudges, without asking the judge again.
+    w.clock = parkedAt + IDLE_PARK_CEILING_MS;
+    const nudged = (await runTick(w, s, judge)).stdout;
+    assert.match(nudged, /nudged Acme\/x#1 ci #1: idle with ci unfinished/);
+    assert.deepEqual(w.effects, ["send term_a", "send term_a"]);
+
+    // Idle again with the same question: no second park in this attempt; stale and a fresh session.
+    w.clock += 10 * MIN;
+    w.agents = [agent("done", w.clock - MIN, msg)];
+    const st = (await runTick(w, s, judge)).stdout;
+    assert.match(st, /session-stale Acme\/x#1 ci #1: idle again after a nudge with the work unfinished/);
+    assert.equal(judge.calls.length, 1);
+    assert.equal(events(s).filter((e) => e.startsWith("needs-decision")).length, 1);
   });
 
   it("asks when the agent says it finished but the PR did not change", async () => {
