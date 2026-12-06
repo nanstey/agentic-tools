@@ -14,7 +14,21 @@ export interface JudgmentCache {
   putJudgment(id: string, question: string, hash: string, p: number, at: number): void;
 }
 
-export type Triage = (pr: PrSnapshot) => Promise<Judgments>;
+/**
+ * Most uncached Jev questions one scan may ask, across all PRs. Notes over the
+ * cap get no judgment (today's rules) and are asked on a later scan.
+ */
+export const MAX_ASKS_PER_SCAN = 20;
+
+/** Questions this scan may still ask; shared by every PR of one scan. */
+export interface AskBudget {
+  left: number;
+}
+
+export const askBudget = (): AskBudget => ({ left: MAX_ASKS_PER_SCAN });
+
+/** Judgments for one PR. Without `budget`, the PR gets a fresh `MAX_ASKS_PER_SCAN`. */
+export type Triage = (pr: PrSnapshot, budget?: AskBudget) => Promise<Judgments>;
 
 /**
  * The part of `lib/system-one.ts`'s `Judge` this module uses: answers by
@@ -31,7 +45,7 @@ function noul(a: unknown): number | null {
 }
 
 export function makeTriage(judge: NoulJudge, cache: JudgmentCache, now: () => number): Triage {
-  return async (pr) => {
+  return async (pr, budget = askBudget()) => {
     const out = new Map<string, number>();
     await Promise.all(
       triageTargets(pr, pr.account).map(async (t) => {
@@ -41,6 +55,9 @@ export function makeTriage(judge: NoulJudge, cache: JudgmentCache, now: () => nu
           out.set(t.id, hit);
           return;
         }
+        // Spent synchronously, before any await, so the cap holds across parallel PRs.
+        if (budget.left <= 0) return;
+        budget.left--;
         const p = noul((await judge.ask({ kind: t.kind, body: t.body }, { asks: question }))?.asks);
         if (p === null) return;
         cache.putJudgment(t.id, version, t.hash, p, now());

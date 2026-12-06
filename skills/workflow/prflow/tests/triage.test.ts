@@ -3,16 +3,17 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import { unansweredFeedback } from "../../../../lib/pr/facts.ts";
 import type { Actor, Comment, PrSnapshot, Review } from "../../../../lib/pr/types.ts";
 import type { BriefFacts } from "../scripts/adapters/gh.ts";
 import { feedbackItems } from "../scripts/core/brief.ts";
 import { classify, version } from "../scripts/core/classify.ts";
-import { bodyHash, QUESTIONS, triageNotes, triageTargets } from "../scripts/core/triage.ts";
+import { bodyHash, judgeBody, QUESTIONS, triageNotes, triageTargets } from "../scripts/core/triage.ts";
 import { openPrColumn } from "../scripts/core/worktree-status.ts";
 import { plan, scan, type Deps } from "../scripts/scan.ts";
 import { Store } from "../scripts/store.ts";
-import { makeTriage, type JudgmentCache, type NoulJudge } from "../scripts/triage.ts";
+import { MAX_ASKS_PER_SCAN, askBudget, makeTriage, type JudgmentCache, type NoulJudge } from "../scripts/triage.ts";
 import { ME, prResponse } from "./fixtures.ts";
 import { DEFAULT_ACTIONS, DEFAULT_DISPATCH, DEFAULT_LIMIT, DEFAULT_RAILS, DEFAULT_REVIEW, DEFAULT_WORKTREE_STATUS, type Config } from "../scripts/core/config.ts";
 
@@ -105,7 +106,7 @@ describe("feedback triage on the report sample", () => {
     assert.equal(asked.length, 0);
   });
 
-  it("sends only { kind, body } after cleanBody, with the versioned question", async () => {
+  it("sends only { kind, body } without HTML comments, with the versioned question", async () => {
     const { asked } = await judged(pr({ comments: [comment("C1", "<!-- bot marker -->\nThanks!\n")], reviews: [approval("R1", "Looks great, thanks!")] }));
     assert.deepEqual(asked.map((a) => a.state).sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y))), [
       { kind: "approval", body: "Looks great, thanks!" },
@@ -113,6 +114,25 @@ describe("feedback triage on the report sample", () => {
     ]);
     const comments = asked.find((a) => (a.state as { kind: string }).kind === "comment")!;
     assert.deepEqual(comments.questions, { asks: QUESTIONS.comment.question });
+  });
+});
+
+describe("judged body", () => {
+  const alert = "Thanks for this!\n\n> [!WARNING]\n> This deletes prod data on rerun. Please revert the migration.";
+
+  it("keeps an ask written inside a GitHub alert block", async () => {
+    assert.equal(judgeBody(alert), "Thanks for this! > [!WARNING] > This deletes prod data on rerun. Please revert the migration.");
+    // The judge thanks-only text low and the full ask high, as Jev would.
+    const { judge, asked } = fakeJudge(new Map([["Thanks for this!", 0.02], [judgeBody(alert), 0.97]]));
+    const p = pr({ comments: [comment("C1", alert)] });
+    const j = await makeTriage(judge, memCache(), () => 0)(p);
+    assert.deepEqual(asked.map((a) => a.state), [{ kind: "comment", body: judgeBody(alert) }]);
+    assert.notEqual(unansweredFeedback(p, ME, j), null);
+  });
+
+  it("strips HTML comments and the agent disclosure only", () => {
+    const body = "> [!NOTE]\n> 🤖 Written by octocat's Agent\n\n<!-- marker -->\nPlease rename `foo`.\n\n> [!NOTE]\n> Not a disclosure.";
+    assert.equal(judgeBody(body), "Please rename `foo`. > [!NOTE] > Not a disclosure.");
   });
 });
 
@@ -124,6 +144,14 @@ describe("gate thresholds", () => {
     const a = pr({ reviews: [approval("R", "x")] });
     assert.notEqual(unansweredFeedback(a, ME, new Map([["R", 0.5]])), null);
     assert.equal(unansweredFeedback(a, ME, new Map([["R", 0.49]])), null);
+  });
+
+  it("never lets a judgment drop a change request, a COMMENTED review, or a bot change request", () => {
+    const zero = (id: string) => new Map([[id, 0]]);
+    const changes: Review = { ...approval("R1", "Thanks!"), state: "CHANGES_REQUESTED" };
+    const commented: Review = { ...approval("R2", "Thanks!"), state: "COMMENTED" };
+    const botChanges: Review = { ...approval("R3", ""), state: "CHANGES_REQUESTED", author: botA };
+    for (const r of [changes, commented, botChanges]) assert.notEqual(unansweredFeedback(pr({ reviews: [r] }), ME, zero(r.id!)), null, r.state);
   });
 
   it("keeps today's rules for notes without a judgment or without a node id", () => {
@@ -153,6 +181,23 @@ describe("makeTriage", () => {
     const judge: NoulJudge = { ask: async () => ({ asks: { noul: 1.5 } }) };
     assert.equal((await makeTriage(judge, cache, () => 0)(pr({ comments: [comment("C1", "Thanks!")] }))).size, 0);
     assert.equal(cache.rows.size, 0);
+  });
+
+  it("asks at most MAX_ASKS_PER_SCAN questions per scan; the rest keep today's rules and use cached answers", async () => {
+    const cache = memCache();
+    const { judge, asked } = fakeJudge(new Map([["Thanks!", 0.02]]));
+    const triage = makeTriage(judge, cache, () => 0);
+    const many = (from: number) => pr({ comments: Array.from({ length: 15 }, (_, i) => comment(`C${from + i}`, "Thanks!")) });
+    const budget = askBudget();
+    const [a, b] = await Promise.all([triage(many(0), budget), triage(many(100), budget)]);
+    assert.equal(asked.length, MAX_ASKS_PER_SCAN);
+    assert.equal(a.size + b.size, MAX_ASKS_PER_SCAN);
+    assert.equal(budget.left, 0);
+    // Cached answers cost nothing: a later scan asks only for the rest.
+    const next = askBudget();
+    const [c, d] = await Promise.all([triage(many(0), next), triage(many(100), next)]);
+    assert.equal(c.size + d.size, 30);
+    assert.equal(asked.length, 30);
   });
 
   it("caches nothing and returns no judgment when the judge answers null", async () => {
@@ -259,6 +304,26 @@ describe("scan with triage", () => {
       assert.equal(asked.length, 1);
     } finally {
       store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("adds the judgments table to a prflow.db written before it existed", () => {
+    const dir = mkdtempSync(join(tmpdir(), "prflow-triage-"));
+    try {
+      Store.open(dir).close();
+      const db = new DatabaseSync(join(dir, "prflow.db"));
+      db.exec("DROP TABLE judgments");
+      db.close();
+      const store = Store.open(dir);
+      try {
+        assert.equal(store.judgment("C1", "comment v1", "h"), null);
+        store.putJudgment("C1", "comment v1", "h", 0.25, 1);
+        assert.equal(store.judgment("C1", "comment v1", "h"), 0.25);
+      } finally {
+        store.close();
+      }
+    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });

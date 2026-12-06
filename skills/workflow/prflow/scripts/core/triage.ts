@@ -6,7 +6,6 @@
 import { createHash } from "node:crypto";
 import { APPROVAL_ASKS_AT, asksForChanges, COMMENT_IGNORED_AT, type Judgments } from "../../../../../lib/pr/facts.ts";
 import type { Actor, PrSnapshot } from "../../../../../lib/pr/types.ts";
-import { cleanBody } from "./classify.ts";
 
 export type TriageKind = "approval" | "comment";
 
@@ -47,7 +46,7 @@ export interface TriageTarget {
   /** GraphQL node id of the review or comment. */
   id: string;
   kind: TriageKind;
-  /** `cleanBody` text: the only state Jev sees. */
+  /** `judgeBody` text: the only state Jev sees. */
   body: string;
   /** Hash of `body`; an edited body is asked again. */
   hash: string;
@@ -56,6 +55,18 @@ export interface TriageTarget {
 }
 
 export const bodyHash = (body: string): string => createHash("sha256").update(body).digest("hex").slice(0, 16);
+
+/** The `pr` skill's agent disclosure: a NOTE alert whose line reads `🤖 Written by <user>'s Agent`. */
+const DISCLOSURE = /^[ \t]*>[ \t]*\[!NOTE\][ \t]*\r?\n[ \t]*>[ \t]*🤖 Written by [^\n]*$/gm;
+
+/**
+ * The text Jev judges: the body without HTML comments and the agent
+ * disclosure, whitespace collapsed. Unlike `cleanBody`, it keeps GitHub alert
+ * blocks, since a reviewer may write the ask itself inside one (`> [!WARNING]`).
+ */
+export function judgeBody(raw: string): string {
+  return raw.replace(/<!--[\s\S]*?-->/g, "").replace(DISCLOSURE, "").replace(/\s+/g, " ").trim();
+}
 
 const human = (a: Actor, me: string): boolean => a !== null && a.typename !== "Bot" && a.login !== me;
 
@@ -69,7 +80,7 @@ export function triageTargets(pr: PrSnapshot, me: string): TriageTarget[] {
   if (pr.role !== "author") return [];
   const out: TriageTarget[] = [];
   const add = (kind: TriageKind, id: string | undefined, raw: string, author: Actor, at: string) => {
-    const body = cleanBody(raw);
+    const body = judgeBody(raw);
     if (!id || !body) return;
     out.push({ id, kind, body, hash: bodyHash(body), login: author?.login ?? "ghost", at });
   };

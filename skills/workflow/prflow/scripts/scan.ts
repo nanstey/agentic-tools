@@ -7,7 +7,7 @@ import type { Classification, PrSnapshot, Role, WorktreeItem } from "../../../..
 import { parsePr, parsePrRefs, parseSearch, prArgs, type SearchHit } from "./adapters/gh.ts";
 import { isReviewBranch, parseWorktrees, repoFromPrUrl } from "./adapters/orca.ts";
 import type { Judgments } from "../../../../lib/pr/facts.ts";
-import type { Triage } from "./triage.ts";
+import { askBudget, type Triage } from "./triage.ts";
 
 export type { CmdResult } from "../../../../lib/runtime.ts";
 import type { CmdResult } from "../../../../lib/runtime.ts";
@@ -274,9 +274,10 @@ export async function scan(deps: Deps, cfg: Config): Promise<ScanResult> {
 
 /** Attach triage answers to own PRs. A failure keeps the plain rules for that PR. */
 async function triageAll(triage: Triage, prs: ScannedPr[]): Promise<void> {
+  const budget = askBudget();
   await Promise.all(prs.filter((pr) => pr.role === "author").map(async (pr) => {
     try {
-      const j = await triage(pr);
+      const j = await triage(pr, budget);
       if (j.size) pr.judgments = j;
     } catch (e) { console.warn(`${pr.repo}#${pr.number}: feedback triage skipped: ${(e as Error).message}`); }
   }));
