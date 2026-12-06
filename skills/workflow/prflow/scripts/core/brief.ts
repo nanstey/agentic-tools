@@ -3,7 +3,7 @@
  * filled with PR facts. Pure; the caller reads the templates and the facts.
  */
 import type { BriefFacts, FeedbackNote } from "../adapters/gh.ts";
-import { reviewFeedback, threadFeedback } from "../../../../../lib/pr/facts.ts";
+import { commentFeedback, reviewFeedback, threadFeedback, type Judgments } from "../../../../../lib/pr/facts.ts";
 import type { ProjectContext } from "./config.ts";
 import type { Actor } from "../../../../../lib/pr/types.ts";
 import type { Answer, Question } from "../../../../../lib/system-one.ts";
@@ -45,7 +45,6 @@ const quote = (body: string, n = 1500) =>
     .split("\n")
     .map((l) => `  > ${l}`.trimEnd())
     .join("\n");
-const isHuman = (a: Actor, me: string) => a !== null && a.typename !== "Bot" && a.login !== me;
 
 /**
  * The feedback a comments brief lists: human comments and reviews newer than
@@ -53,16 +52,17 @@ const isHuman = (a: Actor, me: string) => a !== null && a.typename !== "Bot" && 
  * last comment is a human's newer than the head. Approvals that ask for no
  * changes are left out, as in the classifier. A bot's change requests and
  * unresolved threads count, as in the classifier; its other comments and
- * reviews are left out.
+ * reviews are left out. Optional `judgments` (the scan's feedback triage)
+ * filter human approvals and comments exactly as in the classifier.
  */
-export function feedbackItems(f: BriefFacts, headCommittedDate: string, me: string): string[] {
+export function feedbackItems(f: BriefFacts, headCommittedDate: string, me: string, judgments?: Judgments): string[] {
   const mine = [...f.comments, ...f.reviews].filter((n) => n.author?.login === me).map((n) => n.at);
   const cutoff = [headCommittedDate, ...mine].reduce((m, x) => (x > m ? x : m));
   const item = (n: FeedbackNote, what: string) => `- **${who(n.author)}** ${what} (${ts(n.at)}) ${n.url}\n${quote(n.body)}`;
   const out: { at: string; text: string }[] = [];
-  for (const c of f.comments) if (isHuman(c.author, me) && c.at > cutoff) out.push({ at: c.at, text: item(c, "commented") });
+  for (const c of f.comments) if (commentFeedback(c, me, judgments) && c.at > cutoff) out.push({ at: c.at, text: item(c, "commented") });
   for (const r of f.reviews) {
-    if (r.at <= cutoff || !reviewFeedback(r, me)) continue;
+    if (r.at <= cutoff || !reviewFeedback(r, me, judgments)) continue;
     if (r.body.trim() === "" && r.state !== "CHANGES_REQUESTED") continue;
     out.push({ at: r.at, text: item(r, r.state === "CHANGES_REQUESTED" ? "requested changes" : "reviewed") });
   }

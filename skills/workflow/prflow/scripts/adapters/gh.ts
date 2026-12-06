@@ -59,8 +59,8 @@ export function parsePrRefs(json: string): PrRef[] {
  */
 export const BRIEF_QUERY = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){
 baseRefName headRefName
-comments(last:50){nodes{createdAt url body author{login __typename}}}
-reviews(last:50){nodes{submittedAt state url body author{login __typename}}}
+comments(last:50){nodes{id createdAt url body author{login __typename}}}
+reviews(last:50){nodes{id submittedAt state url body author{login __typename}}}
 reviewThreads(first:100){nodes{isResolved path line originalLine comments(last:20){nodes{createdAt url body author{login __typename}}}}}}}}`;
 
 export function briefArgs(repo: string, number: number): string[] {
@@ -69,6 +69,8 @@ export function briefArgs(repo: string, number: number): string[] {
 }
 
 export interface FeedbackNote {
+  /** GraphQL node id (issue comments and reviews). */
+  id?: string;
   at: string;
   author: Actor;
   url: string;
@@ -83,8 +85,8 @@ export interface BriefFacts {
   threads: { isResolved: boolean; path: string | null; line: number | null; comments: FeedbackNote[] }[];
 }
 
-type RawNote = { createdAt?: string; submittedAt?: string | null; url: string; body: string | null; author: RawActor };
-const note = (n: RawNote): FeedbackNote => ({ at: n.createdAt ?? n.submittedAt ?? "", author: actor(n.author), url: n.url, body: n.body ?? "" });
+type RawNote = { id?: string; createdAt?: string; submittedAt?: string | null; url: string; body: string | null; author: RawActor };
+const note = (n: RawNote): FeedbackNote => ({ ...(n.id ? { id: n.id } : {}), at: n.createdAt ?? n.submittedAt ?? "", author: actor(n.author), url: n.url, body: n.body ?? "" });
 
 /** Parse the `BRIEF_QUERY` response. Returns `null` when the PR is missing. */
 export function parseBriefFacts(json: string): BriefFacts | null {

@@ -6,6 +6,8 @@ import { accountFor, type Account, type Config } from "./core/config.ts";
 import type { Classification, PrSnapshot, Role, WorktreeItem } from "../../../../lib/pr/types.ts";
 import { parsePr, parsePrRefs, parseSearch, prArgs, type SearchHit } from "./adapters/gh.ts";
 import { isReviewBranch, parseWorktrees, repoFromPrUrl } from "./adapters/orca.ts";
+import type { Judgments } from "../../../../lib/pr/facts.ts";
+import { askBudget, type Triage } from "./triage.ts";
 
 export type { CmdResult } from "../../../../lib/runtime.ts";
 import type { CmdResult } from "../../../../lib/runtime.ts";
@@ -24,9 +26,15 @@ export interface Deps {
   sleep?(ms: number): Promise<void>;
   /** Last good results per search, for rate-limit fallback. Omitted: no fallback. */
   searchCache?: SearchCache;
+  /** Optional System One feedback triage for own PRs (`triage.ts`). Omit to keep the plain rules. */
+  triage?: Triage;
 }
 
-export interface ScannedPr extends PrSnapshot { runState?: PrStateSummary }
+export interface ScannedPr extends PrSnapshot {
+  runState?: PrStateSummary;
+  /** Feedback-triage answers by review or comment node id (own PRs, when `Deps.triage` is set). */
+  judgments?: Judgments;
+}
 
 export interface ScanResult {
   prs: ScannedPr[];
@@ -250,6 +258,7 @@ export async function scan(deps: Deps, cfg: Config): Promise<ScanResult> {
     return p && j.stale && p.state !== "OPEN" ? null : p;
   }));
   const prs: ScannedPr[] = fetched.filter((p): p is PrSnapshot => p !== null);
+  if (deps.triage) await triageAll(deps.triage, prs);
   if (deps.prStateDir) for (const pr of prs) {
     const [owner, repo] = pr.repo.split("/");
     try {
@@ -263,8 +272,19 @@ export async function scan(deps: Deps, cfg: Config): Promise<ScanResult> {
   return result;
 }
 
+/** Attach triage answers to own PRs. A failure keeps the plain rules for that PR. */
+async function triageAll(triage: Triage, prs: ScannedPr[]): Promise<void> {
+  const budget = askBudget();
+  await Promise.all(prs.filter((pr) => pr.role === "author").map(async (pr) => {
+    try {
+      const j = await triage(pr, budget);
+      if (j.size) pr.judgments = j;
+    } catch (e) { console.warn(`${pr.repo}#${pr.number}: feedback triage skipped: ${(e as Error).message}`); }
+  }));
+}
+
 export function plan(result: ScanResult): Classification[] {
-  const items = result.prs.map((p) => ({ ...classify(p, p.account), ...(p.runState ? { runState: p.runState } : {}) }));
+  const items = result.prs.map((p) => ({ ...classify(p, p.account, p.judgments), ...(p.runState ? { runState: p.runState } : {}) }));
   for (const w of result.worktrees) {
     const c = classifyWorktree(w);
     if (c) items.push(c);
