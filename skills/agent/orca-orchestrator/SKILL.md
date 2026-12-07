@@ -1,7 +1,7 @@
 ---
 name: orca-orchestrator
-description: Runs an Orca orchestrator bot on a schedule — a precheck that starts an agent run only when repo-sync or prflow has something new or a prflow brief is waiting to go out, and a runbook that turns the feed into a status-grouped report, moves PR work forward through existing sessions, and stays silent when nothing needs the user. Use when setting up or running the scheduled orchestrator bot, reading its feed, or diagnosing its precheck.
-argument-hint: "[--state-dir <path>] [--config <path>] [--timeout-seconds <n>] [--keep <n>]"
+description: Runs an Orca orchestrator bot on a schedule — a precheck that starts an agent run only when repo-sync or prflow has something new, a prflow brief is waiting to go out, or an earlier run did not complete (replaying its feed and alerting on the desktop), and a runbook that turns the feed into a status-grouped report, moves PR work forward through existing sessions, and stays silent when nothing needs the user. Use when setting up or running the scheduled orchestrator bot, reading its feed, or diagnosing its precheck.
+argument-hint: "[--state-dir <path>] [--config <path>] [--timeout-seconds <n>] [--keep <n>] [--notify <cmd|none>] [--run-timeout-minutes <n>] [--stale-minutes <n>]"
 user-invocable: true
 disable-model-invocation: false
 ---
@@ -33,10 +33,57 @@ Board status ids come from `taskStatus.statuses` and `prflow.review.statuses`. S
 1. Take `<state>/lock`. A live holder younger than 30 minutes makes it exit 75 (skip). A dead or older holder is taken over.
 2. Run three tools in parallel with the same `node`: `repo-sync run`, `prflow watch --name orca-orchestrator`, and `prflow status --format json --sessions` (sibling skills of this checkout; `--repo-sync` and `--prflow` override). `--config` is passed to each.
 3. Wait at most `--timeout-seconds` (default 150). A tool still running is left to finish, never killed: each guards its own state with its own lock, and killing `repo-sync` could stop a merge halfway. Its output keeps landing in `<state>/runs/<stamp>/`.
-4. Build the feed: each tool's non-empty stdout as a section; open prflow dispatches past their lease, or delivered with no lease (only `prflow tick` can move them); waiting briefs (see [Waiting briefs](#waiting-briefs)); and a `Failures` section for every non-zero exit, timeout, spawn error, or unreadable status. An identical failure is repeated at most once an hour, so a persistent outage does not start a run every tick; a new or changed failure is reported at once.
-5. Non-empty feed: write `<state>/feed/<stamp>.txt` and `<state>/latest.txt`, keep the newest `--keep` (default 200) feeds and run outputs, print the feed path, exit 0. Empty feed: write nothing, exit 1.
+4. When a feed is pending (see [Unhandled feeds](#unhandled-feeds)), read Orca's run history in parallel: `orca-ide automations runs --limit 100 --json` (`$ORCA_CLI_COMMAND` when set; `--orca` overrides).
+5. Build the feed, in this order:
+   - `Orchestrator health`: each earlier run that did not complete, with Orca's status and error.
+   - `Orca was not running`: no precheck ran for longer than `--stale-minutes` (see [Downtime](#downtime)).
+   - Each tool's non-empty stdout as a section.
+   - Open prflow dispatches past their lease, or delivered with no lease (only `prflow tick` can move them).
+   - Waiting briefs (see [Waiting briefs](#waiting-briefs)).
+   - `Failures`: every non-zero exit, timeout, spawn error, unreadable status, or unreadable run history. An identical failure is repeated at most once an hour, so a persistent outage does not start a run every tick; a new or changed failure is reported at once.
+   - `Not handled by an earlier run`: the sections of each feed whose run did not complete, replayed under their feed time.
+6. Non-empty feed: write `<state>/feed/<stamp>.txt` and `<state>/latest.txt`, keep the newest `--keep` (default 200) feeds and run outputs, record the feed as pending, print the feed path, exit 0. Empty feed: write no feed, exit 1.
+7. Send the desktop alerts this tick decided (see [Alerts](#alerts)).
 
-`<state>` is `${XDG_STATE_HOME:-~/.local/state}/orca-orchestrator` (`--state-dir` overrides).
+`<state>` is `${XDG_STATE_HOME:-~/.local/state}/orca-orchestrator` (`--state-dir` overrides). Besides the feeds it holds `pending.json` (feeds not yet handled), `health.json` (last precheck time and sent alerts), `alerts.log`, `failures.json`, and `waiting.json`.
+
+### Unhandled feeds
+
+The tools behind the feed report a change once: `prflow watch` marks an item seen when it prints it, and the failure and waiting-brief filters stay quiet for an hour. If the run the feed gated never reads it, that signal is gone. On 2026-12-07 two runs ended `dispatch_failed` ("The agent is not signed in."), the next prechecks printed nothing, and a PR waited until an unrelated change started a run.
+
+So the precheck commits nothing to "handled" itself. It keeps each feed's own sections in `pending.json` until Orca shows that a run which read them completed. Orca records the precheck's stdout, which is the feed path, on the run it gates, so the precheck finds that run by path in `orca-ide automations runs`, across both the office-hours and off-hours automations. No automation id or run-side acknowledgement is needed. On each tick, per pending feed:
+
+| Orca run for the feed | Result |
+| --- | --- |
+| `completed` with no error | Handled: dropped from `pending.json` |
+| `pending`, `dispatching`, `dispatched`, or none yet, inside the limits below | In flight: kept, not shown |
+| `dispatch_failed`, any other final status, `completed` with an error (a cancelled run) | Replayed |
+| No run 5 minutes after the feed (Orca started none) | Replayed |
+| Still not final `--run-timeout-minutes` (default 30) after the feed | Replayed |
+| Run history unreadable | Replayed once the run timeout passes; the read error is a `Failures` entry |
+
+A replayed feed is shown again in this tick's feed, which makes the feed non-empty, so Orca starts a run. It stays pending, now also tied to the new feed, until any run that showed it completes. While runs keep failing, every tick replays and Orca retries the run, so work resumes on the first tick after the cause is fixed. Replayed and in-flight feeds together are capped at 24: the oldest replayed ones are dropped with a note and stay in `<state>/feed/`.
+
+A tick run by an agent (`ORCA_AGENT_SESSION_ID` set, as in [step 1](#workflow-each-bot-run) of a hand-started run) is read by that agent, so its feed, and every feed it replays, is handled at once.
+
+### Alerts
+
+A failing run cannot report its own failure, so the precheck alerts Noel directly: `notify-send -u critical -a "Orca orchestrator" <title> <body>` (`--notify <command>` replaces `notify-send` with any command that takes the same arguments; `--notify none` only logs). Every alert is also appended to `<state>/alerts.log`. Slack and Orca have no path that works without an agent run: Pingu has no Slack connection, and the Orca CLI has no notification command.
+
+| Alert | When |
+| --- | --- |
+| Orca orchestrator runs are not completing | A pending feed's run failed, with Orca's reason. Once per distinct reason, again after an hour |
+| Orca orchestrator precheck failed | The precheck exits 70 (cannot write state, or an error inside the tick). Rate-limited the same way through `health.json`; sent every time when that file cannot be written |
+| Orca orchestrator was not running | A [downtime](#downtime) gap was found |
+| Orca orchestrator recovered | The first completed run after a run alert, or the first finished precheck after a precheck alert |
+
+The same failures reach the bot through the feed: the `Orchestrator health` section and the replayed feeds go into the next run that starts.
+
+### Downtime
+
+`health.json` keeps the time of the last precheck. A tick more than `--stale-minutes` (default 90) after it adds an `Orca was not running` section and an alert. The two automations together run the precheck every 10 minutes in office hours and hourly outside them, so a longer gap means Orca was down or not scheduling. The section is pending like any other, so a failed run does not lose it.
+
+The precheck cannot see an outage that is still going: when Orca is down, nothing runs it. It reports the gap only once Orca is back. Covering a live outage needs a check outside Orca, such as a systemd user timer that alerts when `health.json`'s `lastPrecheckAt` is older than the stale window; none is built.
 
 ### Waiting briefs
 
@@ -53,7 +100,7 @@ A brief that keeps waiting on a busy session stays silent: prflow reports it del
 | 0 | Feed written; its path on stdout | Starts the run |
 | 1 | Nothing to read | `skipped_precheck` |
 | 2 | Bad usage | `skipped_precheck` |
-| 70 | Cannot write state (stderr says why) | `skipped_precheck` |
+| 70 | Cannot write state, or an error inside the tick (stderr says why); alerts | `skipped_precheck` |
 | 75 | Another tick holds the lock | `skipped_precheck` |
 
 A normal run takes seconds. Give the automation `--precheck-timeout 240` so the 150-second tool deadline always fits.
@@ -68,7 +115,7 @@ The bot's run is an Orca chat, not a terminal: chats and scheduled automation ru
 
 From step 2 on, drop every item whose repo is in `orchestrator.ignore`: feed sections, `prflow tick` events and report rows, dispatches, sessions, and worktrees. Do not report it, brief for it, post for it, or move its worktree.
 
-1. **Feed.** Read `<state>/latest.txt`. If its header time is more than 20 minutes old, the run was started by hand (Run now and `orca-ide automations run` bypass the precheck): run `tick.ts` once yourself, and treat exit 1 as an empty feed.
+1. **Feed.** Read `<state>/latest.txt`. If its header time is more than 20 minutes old, the run was started by hand (Run now and `orca-ide automations run` bypass the precheck): run `tick.ts` once yourself, and treat exit 1 as an empty feed. A feed run this way counts as read, along with the feeds it replays. Read `Orchestrator health`, `Orca was not running`, and `Failures` first, and treat a `Not handled by an earlier run` section like fresh output: `prflow tick` acts on what is still current.
 2. **Tick.** Run `node <prflow-dir>/scripts/prflow.ts tick`. Its stdout is the authoritative PR event feed; the precheck's `prflow watch` section only signals that something changed. Exit 1 is a failure to diagnose (step 4).
 3. **Read the state.** `prflow status` for open dispatches and pauses; `orca-ide agent list --json` (`state`, `lastAssistantMessage`, `updatedAt`) joined to `orca-ide terminal list --json` for session health.
 4. **Diagnose before acting.** For each failure: `prflow config`, `prflow status`, and the `.err` file named in the feed. For a stale, abandoned, or failed dispatch: read the session's last message and the PR, decide why it stalled, then run `prflow recover <dispatchId>` only when the cause is gone or was transient. Never recover in a loop; a dispatch that fails again after one recovery goes to the user.
@@ -103,7 +150,7 @@ orca-ide automations create --name "Orchestrator tick" --bot <bot> \
   --prompt "Run the orca-orchestrator skill: read the latest feed and act on it."
 ```
 
-Use absolute paths for `<node>` (`command -v node`) and `<skill-dir>`. Before creating it, run the precheck command by hand twice: the first run prints a feed path or nothing; check that `latest.txt` reads well. After the first scheduled run, check `orca-ide automations runs --id <id>`: quiet ticks show `skipped_precheck`.
+Use absolute paths for `<node>` (`command -v node`) and `<skill-dir>`. A second, off-hours automation may run the same precheck through a wrapper that exits 1 in office hours; both share `<state>`, so pending feeds, alerts, and the downtime check cover both. The precheck needs `orca-ide` and `notify-send` on the automation's `PATH`; `notify-send` also needs the desktop session's `DBUS_SESSION_BUS_ADDRESS`, which the Orca app passes on. Before creating it, run the precheck command by hand twice: the first run prints a feed path or nothing; check that `latest.txt` reads well. After the first scheduled run, check `orca-ide automations runs --id <id>`: quiet ticks show `skipped_precheck`.
 Setting up prflow, `gh` auth, and `PATH` for schedulers: `prflow`'s `references/scheduling.md`.
 
 ## Safety Rules
@@ -120,7 +167,7 @@ Setting up prflow, `gh` auth, and `PATH` for schedulers: `prflow`'s `references/
 
 Lead with what needs the user's decision. Then one group each, omitting empty groups:
 
-1. **Needs your decision**: mergeable PRs, worktrees with uncommitted work, failures you cannot fix, dispatches that failed after a recovery.
+1. **Needs your decision**: orchestrator health first (runs that did not complete and why, Orca downtime, and recovery), then mergeable PRs, worktrees with uncommitted work, failures you cannot fix, dispatches that failed after a recovery.
 2. **In flight**: dispatches and sessions working, with what they are doing.
 3. **Blocked**: PRs waiting on other people or other work, and why.
 4. **Cleanup**: archived or archivable worktrees.

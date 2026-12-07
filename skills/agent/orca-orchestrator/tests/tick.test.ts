@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import type { Alert, RunRecord } from "../scripts/core.ts";
 import { EXIT, parseOptions, tick, type Options } from "../scripts/tick.ts";
 
 const TICK = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "tick.ts");
@@ -35,6 +36,13 @@ function world(env: Record<string, string> = {}) {
   const log = join(dir, "calls.log");
   appendFileSync(log, "");
   let now = Date.parse("2026-11-20T20:30:00.000Z");
+  /** Feed paths the precheck printed, in order: Orca starts one run from each. */
+  const printed: string[] = [];
+  /** Orca's record of the run started from a printed feed; default completed. `null`: no run. */
+  const runFor = new Map<string, RunRecord | null>();
+  const alerts: Alert[] = [];
+  let history: "ok" | "broken" = "ok";
+  let historyCalls = 0;
   const opts: Options = {
     stateDir: join(dir, "state"),
     keep: 3,
@@ -45,6 +53,21 @@ function world(env: Record<string, string> = {}) {
     node: process.execPath,
     env: { ...process.env, FAKE_LOG: log, FAKE_STATUS_OUT: '{"openDispatches":[]}', ...env },
     now: () => now,
+    runTimeoutMs: 30 * 60 * 1000,
+    graceMs: 5 * 60 * 1000,
+    staleMs: 90 * 60 * 1000,
+    byHand: false,
+    orcaRuns: async () => {
+      historyCalls++;
+      if (history === "broken") throw new Error("orca-ide automations runs: runtime unreachable");
+      return printed
+        .map((path, i) => (runFor.has(path) ? runFor.get(path) : { title: `run ${i + 1}`, status: "completed", error: null, precheckResult: { stdout: `${path}\n` } }))
+        .filter((r): r is RunRecord => r !== null && r !== undefined)
+        .reverse();
+    },
+    notify: async (a) => {
+      alerts.push(a);
+    },
   };
   let out = "";
   let err = "";
@@ -52,11 +75,35 @@ function world(env: Record<string, string> = {}) {
     out = "";
     err = "";
     const code = await tick({ ...opts, ...over }, (s) => { out += s; }, (s) => { err += s; });
+    if (code === EXIT.feed && !(over.byHand ?? opts.byHand)) printed.push(out.trim());
     now += 15 * 60 * 1000;
     return code;
   };
+  /** Make the run Orca started from the last printed feed end this way. */
+  const lastRun = (r: Partial<RunRecord> | null) => {
+    const path = printed.at(-1) ?? "";
+    runFor.set(path, r === null ? null : { title: `run ${printed.length}`, status: "completed", error: null, precheckResult: { stdout: `${path}\n` }, ...r });
+  };
+  const advance = (ms: number) => {
+    now += ms;
+  };
   const calls = () => readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]);
-  return { dir, opts, go, out: () => out, err: () => err, calls };
+  return {
+    dir,
+    opts,
+    go,
+    out: () => out,
+    err: () => err,
+    calls,
+    lastRun,
+    advance,
+    alerts,
+    breakHistory: (broken: boolean) => {
+      history = broken ? "broken" : "ok";
+    },
+    historyCalls: () => historyCalls,
+    feed: () => readFileSync(out.trim(), "utf8"),
+  };
 }
 
 test("nothing to read exits 1 and writes no feed", async () => {
@@ -208,6 +255,121 @@ test("only the newest feeds and run outputs are kept", async () => {
   assert.equal(readdirSync(join(w.opts.stateDir, "runs")).length, 3);
 });
 
+test("a feed whose run failed to start is replayed with an alert until a run completes", async () => {
+  // The 2026-12-07 incident: the run gated by the feed that showed #646 ended dispatch_failed,
+  // and prflow watch had already marked #646 seen, so the next prechecks printed nothing.
+  const w = world({ FAKE_WATCH_OUT: "## Ready to act\n- Checkfront/guest-widgets#646 launch reviewer session\n" });
+  assert.equal(await w.go(), EXIT.feed);
+  const first = w.out().trim();
+  w.lastRun({ status: "dispatch_failed", error: "The agent is not signed in." });
+  delete w.opts.env.FAKE_WATCH_OUT;
+  assert.equal(await w.go(), EXIT.feed, "the unhandled feed starts a run");
+  const feed = w.feed();
+  assert.match(feed, new RegExp(`## Orchestrator health \\(2\\)\\n\\n- run 1 for feed ${first} did not complete: dispatch_failed: The agent is not signed in\\.`));
+  assert.match(feed, /## Not handled by an earlier run \(1\)[\s\S]*### Feed 2026-11-20T20:30:00\.000Z\n\n#### prflow watch\n\n#### Ready to act\n- Checkfront\/guest-widgets#646/);
+  assert.ok(feed.indexOf("## Orchestrator health") < feed.indexOf("## Not handled"), "health comes first");
+  assert.equal(w.alerts.length, 1);
+  assert.equal(w.alerts[0]?.title, "Orca orchestrator runs are not completing");
+  assert.match(w.alerts[0]?.body ?? "", /dispatch_failed: The agent is not signed in\./);
+  w.lastRun({ status: "dispatch_failed", error: "The agent is not signed in." });
+  assert.equal(await w.go(), EXIT.feed, "replayed again while runs keep failing");
+  assert.match(w.feed(), /Checkfront\/guest-widgets#646/);
+  assert.equal(w.alerts.length, 1, "an identical failure alerts again only after the hour");
+  w.lastRun({ status: "completed" });
+  assert.equal(await w.go(), EXIT.empty, "a completed run consumed it");
+  assert.deepEqual(w.alerts.map((a) => a.title), ["Orca orchestrator runs are not completing", "Orca orchestrator recovered"]);
+  assert.deepEqual(JSON.parse(readFileSync(join(w.opts.stateDir, "pending.json"), "utf8")), { entries: [] });
+  assert.equal(await w.go(), EXIT.empty);
+  assert.equal(w.alerts.length, 2, "recovery alerts once");
+  assert.match(readFileSync(join(w.opts.stateDir, "alerts.log"), "utf8"), /Orca orchestrator recovered/);
+});
+
+test("a run still in flight holds its feed; past the run timeout the feed is replayed", async () => {
+  const w = world({ FAKE_WATCH_OUT: "x\n" });
+  assert.equal(await w.go(), EXIT.feed);
+  w.lastRun({ status: "dispatched" });
+  delete w.opts.env.FAKE_WATCH_OUT;
+  assert.equal(await w.go(), EXIT.empty, "15 minutes in: still running");
+  assert.equal(await w.go(), EXIT.feed, "30 minutes in: counted as failed");
+  assert.match(w.feed(), /did not complete: still dispatched after 30 minutes\./);
+  assert.equal(w.alerts.length, 1);
+});
+
+test("a feed with no Orca run after the grace is replayed", async () => {
+  const w = world({ FAKE_WATCH_OUT: "x\n" });
+  assert.equal(await w.go(), EXIT.feed);
+  w.lastRun(null);
+  delete w.opts.env.FAKE_WATCH_OUT;
+  assert.equal(await w.go(), EXIT.feed);
+  assert.match(w.feed(), /did not complete: Orca started no run from this feed\./);
+});
+
+test("an unreadable run history is a failure; pending feeds replay only after the run timeout", async () => {
+  const w = world({ FAKE_WATCH_OUT: "x\n" });
+  assert.equal(await w.go(), EXIT.feed);
+  delete w.opts.env.FAKE_WATCH_OUT;
+  w.breakHistory(true);
+  assert.equal(await w.go(), EXIT.feed, "the history failure is reported");
+  const feed = w.feed();
+  assert.match(feed, /- orca automations runs could not be read: orca-ide automations runs: runtime unreachable/);
+  assert.doesNotMatch(feed, /Not handled/, "the first feed may still be in flight");
+  assert.equal(await w.go(), EXIT.feed, "past the run timeout the first feed replays; the second is still young");
+  assert.match(w.feed(), /did not complete: Orca run history unreadable, and the feed is older than the run timeout\./);
+  assert.match(w.feed(), /## Not handled by an earlier run \(1\)/);
+  w.breakHistory(false);
+  assert.equal(await w.go(), EXIT.empty, "with the history back, both feeds' runs completed");
+});
+
+test("the run history is read only when a feed is pending", async () => {
+  const w = world();
+  assert.equal(await w.go(), EXIT.empty);
+  assert.equal(await w.go(), EXIT.empty);
+  assert.equal(w.historyCalls(), 0);
+});
+
+test("a feed an agent produced by hand is read, so nothing stays pending", async () => {
+  const w = world({ FAKE_WATCH_OUT: "x\n" });
+  assert.equal(await w.go(), EXIT.feed);
+  w.lastRun({ status: "dispatch_failed", error: "The agent is not signed in." });
+  assert.equal(await w.go({ byHand: true }), EXIT.feed, "the agent sees the replay");
+  assert.match(w.feed(), /Not handled by an earlier run/);
+  assert.deepEqual(JSON.parse(readFileSync(join(w.opts.stateDir, "pending.json"), "utf8")), { entries: [] });
+});
+
+test("a long gap since the last precheck is reported once as downtime", async () => {
+  const w = world();
+  assert.equal(await w.go(), EXIT.empty, "the first precheck has nothing to compare");
+  w.advance(41 * 60 * 60 * 1000);
+  assert.equal(await w.go(), EXIT.feed);
+  assert.match(w.feed(), /## Orca was not running\n\n- No precheck ran from 2026-11-20T20:30:00\.000Z to 2026-11-22T13:45:00\.000Z \(41h 15m\)\./);
+  assert.equal(w.alerts.length, 1);
+  assert.equal(w.alerts[0]?.title, "Orca orchestrator was not running");
+  assert.equal(await w.go(), EXIT.empty);
+});
+
+test("a precheck that cannot write state alerts, with no agent run needed", async () => {
+  const w = world();
+  const file = join(w.dir, "not-a-dir");
+  writeFileSync(file, "");
+  assert.equal(await w.go({ stateDir: join(file, "state") }), EXIT.internal);
+  assert.match(w.err(), /cannot write state/);
+  assert.equal(w.alerts.length, 1);
+  assert.equal(w.alerts[0]?.title, "Orca orchestrator precheck failed");
+});
+
+test("a precheck crash alerts once an hour and alerts on recovery", async () => {
+  const w = world();
+  // latest.txt as a directory makes the feed write fail inside the tick.
+  mkdirSync(join(w.opts.stateDir, "latest.txt"), { recursive: true });
+  w.opts.env.FAKE_WATCH_OUT = "x\n";
+  assert.equal(await w.go(), EXIT.internal);
+  assert.equal(await w.go(), EXIT.internal);
+  assert.deepEqual(w.alerts.map((a) => a.title), ["Orca orchestrator precheck failed"]);
+  rmSync(join(w.opts.stateDir, "latest.txt"), { recursive: true });
+  assert.equal(await w.go(), EXIT.feed);
+  assert.deepEqual(w.alerts.map((a) => a.title), ["Orca orchestrator precheck failed", "Orca orchestrator recovered"]);
+});
+
 test("parseOptions defaults resolve the sibling skills and the XDG state dir", () => {
   const here = "/repo/skills/agent/orca-orchestrator/scripts";
   const o = parseOptions([], { XDG_STATE_HOME: "/xdg" }, here);
@@ -224,7 +386,7 @@ test("parseOptions defaults resolve the sibling skills and the XDG state dir", (
 test("the CLI prints the feed path and uses the exit contract", async () => {
   const w = world({ FAKE_WATCH_OUT: "x\n" });
   const res = await new Promise<{ code: number; stdout: string }>((done) => {
-    const c = execFile(process.execPath, [TICK, "--state-dir", w.opts.stateDir, "--prflow", w.opts.prflow, "--repo-sync", w.opts.repoSync], { env: w.opts.env }, (e, stdout) => done({ code: e ? Number((e as { code?: number }).code) : 0, stdout }));
+    const c = execFile(process.execPath, [TICK, "--state-dir", w.opts.stateDir, "--prflow", w.opts.prflow, "--repo-sync", w.opts.repoSync, "--notify", "none", "--orca", "/bin/false"], { env: w.opts.env }, (e, stdout) => done({ code: e ? Number((e as { code?: number }).code) : 0, stdout }));
     c.stdin?.end();
   });
   assert.equal(res.code, 0);
