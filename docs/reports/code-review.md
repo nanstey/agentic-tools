@@ -57,6 +57,38 @@ flowchart LR
   Verdict --> I["incomplete"]
 ```
 
+### Fan out
+
+The coordinator spawns one child per row. Children run in the foreground, one at a time, and each returns before the next starts. The fan out is in separation of context, not in parallel runs.
+
+```mermaid
+flowchart TD
+  C["Coordinator<br/>main session with Agent tool"]
+  C -->|"1 snapshot SHA + claims"| V["Validator<br/>worker role<br/>runs checks, advisory"]
+  V --> Rec["Record HEAD, branch, status"]
+  Rec -->|"2"| RR["risk-review<br/>behavior, tests, contracts"]
+  RR -->|"3"| RF["refactor --report<br/>design"]
+  RF -.->|"scope paths, --full"| CX["complexity<br/>evidence only"]
+  RF -->|"4"| SEC["security<br/>triage"]
+  SEC -.->|"deep depth, or risk-review<br/>selects it: follow-up turn"| SD["security --deep"]
+  SEC -->|"5"| BG["bugs<br/>changed units, no execution"]
+  BG -->|"6, only if agent context changed"| CE["context-engineering<br/>audit only"]
+  CE --> Chk["Compare HEAD, branch, status<br/>restore if changed"]
+  Chk -->|"7"| CV["Candidate verifier<br/>reviewer role<br/>re-checks every candidate"]
+  CV --> Pkt["Coordinator merges ONE packet<br/>+ coverage table"]
+```
+
+| Depth | Children dispatched |
+| --- | --- |
+| `light` | Validator (reuses evidence), `risk-review`, security triage, `bugs`, verifier |
+| `standard` | Light plus `refactor` and applicable `context-engineering`. The validator runs checks. |
+| `deep` | Standard plus `security --deep` and validator execution of affected checks |
+
+- **Handoffs between rows.** `bugs` passes security and design leads to `security` and `refactor`. It does not chase them.
+- **Failures.** One corrected retry per child. A required row or the verifier that still fails makes the packet `incomplete`. The coordinator never fills the gap inline.
+- **Coverage table.** The packet has one row per child with agent ID and type, status (`done`, `failed`, `skipped-inapplicable`), and the model when the harness reports it.
+- **Leaf agents.** A child cannot spawn children. A leaf agent asked to run `review-code` returns `blocked: needs a coordinator with Agent-tool dispatch`.
+
 Source reviewers are read-only. They are told not to check out code, run tests, or write files. After they finish, the coordinator confirms the checkout, branch and status are unchanged.
 
 ### Depth
