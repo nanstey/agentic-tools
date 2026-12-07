@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { composeFeed, failureOf, filterRepeats, pickWaiting, pruneList, readDispatches, REPEAT_WINDOW_MS, stamp, type ToolRun, type WaitingBrief } from "../scripts/core.ts";
+import { BY_HAND, composeFeed, decideAlerts, demote, failureOf, filterRepeats, gapLine, MAX_PENDING, nextPending, pickWaiting, planReplay, pruneList, readDispatches, renderFeed, REPEAT_WINDOW_MS, runOutcome, stamp, type PendingFeed, type RunRecord, type ToolRun, type WaitingBrief } from "../scripts/core.ts";
 
 const run = (over: Partial<ToolRun>): ToolRun => ({ name: "prflow watch", exitCode: 0, stdout: "", stderr: "", timedOut: false, outPath: "/s/w.out", errPath: "/s/w.err", ...over });
 const AT = new Date("2026-11-20T20:30:00.000Z");
@@ -119,4 +119,66 @@ test("waiting briefs are a feed section", () => {
 test("pruneList keeps the newest entries", () => {
   assert.deepEqual(pruneList(["c", "a", "b"], 2), ["a"]);
   assert.deepEqual(pruneList(["a"], 5), []);
+});
+
+const T = { runTimeoutMs: 30 * 60_000, graceMs: 5 * 60_000 };
+const NOW = AT.getTime();
+const rec = (path: string, status: string, error: string | null = null): RunRecord => ({ title: "run 7", status, error, precheckResult: { stdout: `${path}\n` } });
+
+test("runOutcome reads Orca's run for the feed path", () => {
+  const shown = { path: "/f/a.txt", at: NOW - 10 * 60_000 };
+  assert.equal(runOutcome(shown, [rec("/f/a.txt", "completed")], NOW, T).state, "done");
+  assert.deepEqual(runOutcome(shown, [rec("/f/a.txt", "completed", "Run cancelled.")], NOW, T), { state: "failed", why: "completed: Run cancelled.", title: "run 7" });
+  assert.deepEqual(runOutcome(shown, [rec("/f/a.txt", "dispatch_failed", "The agent is not signed in.")], NOW, T), { state: "failed", why: "dispatch_failed: The agent is not signed in.", title: "run 7" });
+  assert.equal(runOutcome(shown, [rec("/f/a.txt", "dispatched")], NOW, T).state, "in flight");
+  assert.equal(runOutcome({ ...shown, at: NOW - 31 * 60_000 }, [rec("/f/a.txt", "dispatched")], NOW, T).why, "still dispatched after 30 minutes");
+  assert.equal(runOutcome({ ...shown, at: NOW - 60_000 }, [], NOW, T).state, "in flight", "no run yet inside the grace");
+  assert.equal(runOutcome(shown, [rec("/f/other.txt", "completed")], NOW, T).why, "Orca started no run from this feed");
+  assert.equal(runOutcome(shown, null, NOW, T).state, "in flight");
+  assert.equal(runOutcome({ path: BY_HAND, at: 0 }, null, NOW, T).state, "done");
+});
+
+test("planReplay: done feeds are dropped, in-flight feeds wait, the rest replay; the replay is capped", () => {
+  const e = (path: string, at = NOW - 20 * 60_000): PendingFeed => ({ at, text: `## prflow watch\n\n${path}`, shownIn: [{ path, at }] });
+  const plan = planReplay({ entries: [e("/f/done"), e("/f/fly"), e("/f/fail")] }, [rec("/f/done", "completed"), rec("/f/fly", "dispatching"), rec("/f/fail", "dispatch_failed", "x")], NOW, T);
+  assert.equal(plan.completed, true);
+  assert.deepEqual(plan.waiting.map((x) => x.shownIn[0]?.path), ["/f/fly"]);
+  assert.deepEqual(plan.replay.map((x) => x.shownIn[0]?.path), ["/f/fail"]);
+  const next = nextPending(plan, "## repo-sync\n\npulled", "/f/new", NOW);
+  assert.deepEqual(next.entries.map((x) => x.shownIn.map((s) => s.path)), [["/f/fly"], ["/f/fail", "/f/new"], ["/f/new"]]);
+  assert.deepEqual(nextPending(plan, "own", BY_HAND, NOW).entries.map((x) => x.shownIn[0]?.path), ["/f/fly"]);
+  const many = planReplay({ entries: Array.from({ length: MAX_PENDING + 3 }, (_, i) => e(`/f/${i}`, NOW - 60 * 60_000 + i)) }, [], NOW, T);
+  assert.equal(many.dropped, 3);
+  assert.equal(many.replay.length, MAX_PENDING);
+  assert.equal(many.replay[0]?.shownIn[0]?.path, "/f/3", "the oldest are dropped");
+});
+
+test("renderFeed puts health first and nests replayed sections", () => {
+  assert.equal(renderFeed(AT, { sections: [] }), "");
+  const feed = renderFeed(AT, { health: ["- run failed"], sections: ["## repo-sync\n\npulled"], replay: [{ at: NOW, text: "## prflow watch\n\n## Ready\n- a/b#1", shownIn: [] }] });
+  assert.match(feed, /^# orca-orchestrator feed .*\n\n## Orchestrator health \(1\)\n\n- run failed\n\n## repo-sync\n\npulled\n\n## Not handled by an earlier run \(1\)/);
+  assert.match(feed, /### Feed 2026-11-20T20:30:00\.000Z\n\n#### prflow watch\n\n#### Ready\n- a\/b#1\n$/);
+  assert.equal(demote("# a\nx #b\n## c"), "### a\nx #b\n#### c");
+});
+
+test("gapLine reports a gap longer than the stale window", () => {
+  assert.equal(gapLine(undefined, NOW), null);
+  assert.equal(gapLine(NOW - 90 * 60_000, NOW), null);
+  assert.match(gapLine(NOW - 125 * 60_000, NOW) ?? "", /\(2h 5m\)/);
+});
+
+test("decideAlerts: first failure at once, repeats hourly, recovery once", () => {
+  const failed = (why: string) => ({ replay: [], waiting: [], completed: false, dropped: 0, failed: [{ shown: { path: "/f", at: 0 }, outcome: { state: "failed" as const, why } }] });
+  const a = decideAlerts({ alerts: {} }, { plan: failed("dispatch_failed: x"), precheckOk: true }, NOW);
+  assert.equal(a.alerts.length, 1);
+  const b = decideAlerts(a.health, { plan: failed("dispatch_failed: x"), precheckOk: true }, NOW + 10 * 60_000);
+  assert.equal(b.alerts.length, 0);
+  const c = decideAlerts(b.health, { plan: failed("dispatch_failed: y"), precheckOk: true }, NOW + 20 * 60_000);
+  assert.equal(c.alerts.length, 1, "a different failure alerts at once");
+  const d = decideAlerts(c.health, { plan: failed("dispatch_failed: x"), precheckOk: true }, NOW + REPEAT_WINDOW_MS);
+  assert.equal(d.alerts.length, 1, "the same failure an hour later alerts again");
+  const e = decideAlerts(d.health, { plan: { ...failed("z"), failed: [], completed: true }, precheckOk: true }, NOW + REPEAT_WINDOW_MS + 1);
+  assert.deepEqual(e.alerts.map((x) => x.title), ["Orca orchestrator recovered"]);
+  assert.deepEqual(e.health.alerts, {});
+  assert.equal(decideAlerts(e.health, { plan: { ...failed("z"), failed: [], completed: true }, precheckOk: true }, NOW).alerts.length, 0);
 });

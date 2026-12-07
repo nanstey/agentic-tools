@@ -12,14 +12,47 @@
  * It never runs `prflow tick`: an automation precheck has no Orca terminal, so
  * `orca-ide orchestration send` fails there (`no_active_sender_terminal`). The
  * bot's run executes `prflow tick` itself.
+ *
+ * A feed stays pending until Orca shows that the run it gated completed
+ * (`orca-ide automations runs`). A feed whose run failed to start, failed, or
+ * hung is replayed in the next feed, and a desktop alert goes out, since that
+ * path does not need an agent run.
  */
 import { spawn } from "node:child_process";
-import { closeSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { defaultStateDir, pidAlive } from "../../../../lib/runtime.ts";
-import { composeFeed, failureOf, filterRepeats, pickWaiting, pruneList, readDispatches, stamp, type Dispatches, type Failure, type FailureMemory, type ToolRun, type WaitMemory } from "./core.ts";
+import { defaultStateDir, orcaCli, pidAlive, run } from "../../../../lib/runtime.ts";
+import {
+  BY_HAND,
+  decideAlerts,
+  failedRunLines,
+  failureOf,
+  feedSections,
+  filterRepeats,
+  gapLine,
+  GRACE_MS,
+  nextPending,
+  pickWaiting,
+  planReplay,
+  precheckAlert,
+  pruneList,
+  readDispatches,
+  renderFeed,
+  RUN_TIMEOUT_MS,
+  STALE_MS,
+  stamp,
+  type Alert,
+  type Dispatches,
+  type Failure,
+  type FailureMemory,
+  type Health,
+  type Pending,
+  type RunRecord,
+  type ToolRun,
+  type WaitMemory,
+} from "./core.ts";
 
 export const USAGE = `Usage: tick.ts [options]
 
@@ -28,6 +61,9 @@ status, writes the feed, prints its path, and exits 0 only when the feed is
 non-empty. A prflow brief waiting for delivery is in the feed when it is new,
 when prflow says the next tick delivers it, or hourly while it stays
 deliverable or unknown.
+
+A feed stays pending until Orca shows its run completed. A feed whose run did
+not start, failed, or hung is replayed in the next feed with a desktop alert.
 
 Options:
   --state-dir <path>        State directory (default \${XDG_STATE_HOME:-~/.local/state}/orca-orchestrator).
@@ -38,6 +74,13 @@ Options:
   --config <path>           Shared config file passed to repo-sync and prflow.
   --prflow <path>           prflow.ts (default: this checkout's prflow skill).
   --repo-sync <path>        repo-sync.ts (default: this checkout's repo-sync skill).
+  --orca <path>             Orca CLI for the run history (default \$ORCA_CLI_COMMAND, else orca-ide).
+  --notify <path|none>      Desktop alert command, called as notify-send is
+                            (default notify-send). none: log alerts only.
+  --run-timeout-minutes <n> A run still going this long after its feed counts
+                            as failed and its feed is replayed (default 30).
+  --stale-minutes <n>       A gap this long since the last precheck is reported
+                            as downtime (default 90).
 
 Exit: 0 feed written; 1 nothing to read; 2 bad usage; 70 cannot write state;
 75 another tick is running. Any non-zero exit makes Orca skip the run.
@@ -58,6 +101,15 @@ export interface Options {
   node: string;
   env: NodeJS.ProcessEnv;
   now: () => number;
+  runTimeoutMs: number;
+  graceMs: number;
+  staleMs: number;
+  /** An agent runs this tick itself (`ORCA_AGENT_SESSION_ID` is set): it reads the feed, so nothing it shows stays pending. */
+  byHand: boolean;
+  /** Recent Orca automation runs, newest first. Throws when the history cannot be read. */
+  orcaRuns: () => Promise<RunRecord[]>;
+  /** Send one desktop alert. Throws when it cannot. */
+  notify: (a: Alert) => Promise<void>;
 }
 
 interface Tool {
@@ -183,6 +235,50 @@ function readMemory(path: string): FailureMemory | WaitMemory {
   }
 }
 
+function readPending(path: string): Pending {
+  const v = readMemory(path) as Partial<Pending>;
+  return { entries: Array.isArray(v.entries) ? v.entries : [] };
+}
+
+function readHealth(path: string): Health {
+  const v = readMemory(path) as Partial<Health>;
+  return { ...(typeof v.lastPrecheckAt === "number" ? { lastPrecheckAt: v.lastPrecheckAt } : {}), alerts: v.alerts && typeof v.alerts === "object" ? v.alerts : {} };
+}
+
+/** Send each alert and log it to `<state>/alerts.log`. A failed send is logged and written to stderr, never thrown. */
+async function sendAlerts(o: Options, alerts: Alert[], at: Date, err: (s: string) => void): Promise<void> {
+  for (const a of alerts) {
+    let note = "";
+    try {
+      await o.notify(a);
+    } catch (e) {
+      note = ` (desktop alert failed: ${(e as Error).message})`;
+      err(`orca-orchestrator: alert not sent: ${(e as Error).message}\n`);
+    }
+    try {
+      appendFileSync(join(o.stateDir, "alerts.log"), `${at.toISOString()} ${a.title}${note}\n${a.body.replace(/^/gm, "  ")}\n`);
+    } catch {
+      /* the desktop alert is the primary path */
+    }
+  }
+}
+
+/**
+ * Alert that the precheck cannot finish. Rate-limited through
+ * `<state>/health.json` when it is readable and writable, else sent every time.
+ */
+export async function alertCrash(o: Options, message: string, err: (s: string) => void): Promise<void> {
+  const path = join(o.stateDir, "health.json");
+  const { alert, health } = precheckAlert(readHealth(path), message, o.now());
+  if (!alert) return;
+  try {
+    writeAtomic(path, `${JSON.stringify(health, null, 2)}\n`);
+  } catch {
+    /* cannot rate-limit: alert anyway */
+  }
+  await sendAlerts(o, [alert], new Date(o.now()), err);
+}
+
 function prune(dir: string, keep: number): void {
   for (const name of pruneList(readdirSync(dir), keep)) rmSync(join(dir, name), { recursive: true, force: true });
 }
@@ -192,18 +288,21 @@ export async function tick(o: Options, out: (s: string) => void, err: (s: string
   const at = new Date(o.now());
   const feedDir = join(o.stateDir, "feed");
   const runDir = join(o.stateDir, "runs", stamp(at));
+  const fail = async (msg: string) => {
+    err(`orca-orchestrator: ${msg}\n`);
+    await alertCrash(o, msg, err);
+    return EXIT.internal;
+  };
   try {
     mkdirSync(o.stateDir, { recursive: true });
   } catch (e) {
-    err(`orca-orchestrator: cannot write state: ${(e as Error).message}\n`);
-    return EXIT.internal;
+    return fail(`cannot write state: ${(e as Error).message}`);
   }
   let lockContent: string | null;
   try {
     lockContent = lock(o.stateDir, at.getTime());
   } catch (e) {
-    err(`orca-orchestrator: cannot write state: ${(e as Error).message}\n`);
-    return EXIT.internal;
+    return fail(`cannot write state: ${(e as Error).message}`);
   }
   if (lockContent === null) {
     err("orca-orchestrator: another tick is running\n");
@@ -214,10 +313,15 @@ export async function tick(o: Options, out: (s: string) => void, err: (s: string
     mkdirSync(runDir, { recursive: true });
   } catch (e) {
     unlock(o.stateDir, lockContent);
-    err(`orca-orchestrator: cannot write state: ${(e as Error).message}\n`);
-    return EXIT.internal;
+    return fail(`cannot write state: ${(e as Error).message}`);
   }
   try {
+    const pendingPath = join(o.stateDir, "pending.json");
+    const healthPath = join(o.stateDir, "health.json");
+    const pending = readPending(pendingPath);
+    const health = readHealth(healthPath);
+    // Only pending feeds need the run history; most ticks have none.
+    const history: Promise<RunRecord[] | Error | null> = pending.entries.length ? o.orcaRuns().catch((e: unknown) => (e instanceof Error ? e : new Error(String(e)))) : Promise.resolve(null);
     const cfg = o.config ? ["--config", o.config] : [];
     const [sync, watch, status] = await Promise.all([
       runTool({ name: "repo-sync", file: o.repoSync, args: ["run", ...cfg] }, o, runDir),
@@ -246,20 +350,30 @@ export async function tick(o: Options, out: (s: string) => void, err: (s: string
       waiting = picked.report;
     }
     const memPath = join(o.stateDir, "failures.json");
-    const { report, memory } = filterRepeats(failures, readMemory(memPath) as FailureMemory, at.getTime());
+    const runs = await history;
+    const historyFailure: Failure[] = runs instanceof Error ? [{ signature: `orca automations runs|${runs.message.split("\n")[0]}`, text: `- orca automations runs could not be read: ${runs.message}. Pending feeds are replayed after the run timeout instead.` }] : [];
+    const { report, memory } = filterRepeats([...failures, ...historyFailure], readMemory(memPath) as FailureMemory, at.getTime());
     writeAtomic(memPath, `${JSON.stringify(memory, null, 2)}\n`);
-    const feed = composeFeed({ at, runs: [sync, watch], due: dispatches?.due ?? [], waiting, failures: report });
-    if (!feed) return EXIT.empty;
-    const path = join(feedDir, `${stamp(at)}.txt`);
-    writeAtomic(path, feed);
-    writeAtomic(join(o.stateDir, "latest.txt"), feed);
-    prune(feedDir, o.keep);
-    prune(join(o.stateDir, "runs"), o.keep);
+    const plan = planReplay(pending, runs instanceof Error ? null : (runs ?? []), at.getTime(), o);
+    const gap = gapLine(health.lastPrecheckAt, at.getTime(), o.staleMs);
+    const own = [...(gap ? [`## Orca was not running\n\n${gap}`] : []), ...feedSections({ at, runs: [sync, watch], due: dispatches?.due ?? [], waiting, failures: report })];
+    const feed = renderFeed(at, { health: failedRunLines(plan), sections: own, replay: plan.replay });
+    const path = feed ? join(feedDir, `${stamp(at)}.txt`) : null;
+    if (path) {
+      writeAtomic(path, feed);
+      writeAtomic(join(o.stateDir, "latest.txt"), feed);
+      prune(feedDir, o.keep);
+      prune(join(o.stateDir, "runs"), o.keep);
+    }
+    writeAtomic(pendingPath, `${JSON.stringify(nextPending(plan, own.join("\n\n"), path && o.byHand ? BY_HAND : path, at.getTime()), null, 2)}\n`);
+    const decided = decideAlerts(health, { plan, gap, precheckOk: true }, at.getTime());
+    writeAtomic(healthPath, `${JSON.stringify({ ...decided.health, lastPrecheckAt: at.getTime() }, null, 2)}\n`);
+    await sendAlerts(o, decided.alerts, at, err);
+    if (!path) return EXIT.empty;
     out(`${path}\n`);
     return EXIT.feed;
   } catch (e) {
-    err(`orca-orchestrator: ${(e as Error).message}\n`);
-    return EXIT.internal;
+    return await fail((e as Error).message);
   } finally {
     unlock(o.stateDir, lockContent);
   }
@@ -278,6 +392,10 @@ export function parseOptions(argv: string[], env: NodeJS.ProcessEnv, here: strin
       config: { type: "string" },
       prflow: { type: "string" },
       "repo-sync": { type: "string" },
+      orca: { type: "string" },
+      notify: { type: "string" },
+      "run-timeout-minutes": { type: "string" },
+      "stale-minutes": { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -292,6 +410,8 @@ export function parseOptions(argv: string[], env: NodeJS.ProcessEnv, here: strin
   const watchName = values["watch-name"] ?? "orca-orchestrator";
   if (!/^[A-Za-z0-9_-]+$/.test(watchName)) throw new Error("--watch-name must be letters, digits, _ or -");
   const skills = resolve(here, "..", "..", "..");
+  const orca = values.orca ?? orcaCli(env);
+  const notifyCmd = values.notify ?? "notify-send";
   return {
     stateDir: resolve(values["state-dir"] ?? defaultStateDir("orca-orchestrator", env)),
     keep: int(values.keep, 200, "keep"),
@@ -303,7 +423,28 @@ export function parseOptions(argv: string[], env: NodeJS.ProcessEnv, here: strin
     node: process.execPath,
     env,
     now: Date.now,
+    runTimeoutMs: int(values["run-timeout-minutes"], RUN_TIMEOUT_MS / 60000, "run-timeout-minutes") * 60000,
+    graceMs: GRACE_MS,
+    staleMs: int(values["stale-minutes"], STALE_MS / 60000, "stale-minutes") * 60000,
+    byHand: Boolean(env.ORCA_AGENT_SESSION_ID?.trim()),
+    orcaRuns: () => orcaRuns(orca, env),
+    notify: (a) => (notifyCmd === "none" ? Promise.resolve() : desktopAlert(notifyCmd, env, a)),
   };
+}
+
+/** One page (newest 100) of Orca automation runs across all automations. */
+async function orcaRuns(orca: string, env: NodeJS.ProcessEnv): Promise<RunRecord[]> {
+  const r = await run(orca, ["automations", "runs", "--limit", "100", "--json"], env, undefined, 30_000);
+  if (!r.ok) throw new Error(`${orca} automations runs: ${r.stderr.trim().split("\n")[0] || `exit ${r.exitCode ?? "?"}`}`);
+  const j = JSON.parse(r.stdout) as { result?: { runs?: unknown }; runs?: unknown };
+  const runs = j.result?.runs ?? j.runs;
+  if (!Array.isArray(runs)) throw new Error(`${orca} automations runs: no runs in the reply`);
+  return runs as RunRecord[];
+}
+
+async function desktopAlert(cmd: string, env: NodeJS.ProcessEnv, a: Alert): Promise<void> {
+  const r = await run(cmd, ["-u", "critical", "-a", "Orca orchestrator", a.title, a.body], env, undefined, 10_000);
+  if (!r.ok) throw new Error(`${cmd}: ${r.stderr.trim().split("\n")[0] || `exit ${r.exitCode ?? "?"}`}`);
 }
 
 const entry = process.argv[1];
