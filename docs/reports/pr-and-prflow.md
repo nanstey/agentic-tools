@@ -15,11 +15,9 @@ Two skills run PR work. `pr` handles one PR. `prflow` watches all PRs. Context: 
 
 ```mermaid
 flowchart LR
-  GH[("GitHub")] -->|"read"| PF["prflow<br/>scan, classify, dispatch"]
-  PF -->|"brief: /pr url"| Pi["Pi session in a worktree"]
-  PF -->|"board columns"| Orca["Orca"]
-  Pi -->|"runs"| PR["pr lifecycle"]
-  PR -->|"push, reply, review, ready"| GH
+  GH[("GitHub")] -->|"read"| PF["prflow<br/>watch, classify"]
+  PF -->|"brief"| Pi["Pi session"]
+  Pi -->|"/pr"| GH
 ```
 
 ## 2. `pr`
@@ -100,26 +98,11 @@ Only `store.ts` does I/O. The rest is pure, so `prflow` and `pr` share the same 
 `pr` works as a state machine, but the state is not stored. On each step the agent reads fresh facts, and a pure function `nextPhase(facts)` returns the first phase that is not met, a named judgment question, or `complete`. The agent runs that phase, takes a new snapshot and asks again.
 
 ```mermaid
-stateDiagram-v2
-  [*] --> Resolve
-  Resolve --> Create: no PR
-  Resolve --> Publish: local commits
-  Create --> Publish
-  Publish --> Describe
-  Describe --> Sync
-  Sync --> CI
-  CI --> Review
-  Review --> Threads
-  Threads --> Verify
-  Verify --> Ready
-  Ready --> Merge: automerge only
-  Ready --> Complete
-  Merge --> Complete
-  Review --> CI: fix pushed, new head
-  Threads --> CI: fix pushed, new head
-  Review --> Blocked: round 5 or gate failed
-  Complete --> [*]
-  Blocked --> [*]
+flowchart LR
+  F["Fresh facts"] --> N{"nextPhase"}
+  N -->|"first unmet phase"| Act["Run it"] --> F
+  N -->|"unknown fact"| J["Judgment question"] --> F
+  N -->|"all met"| Done["complete"]
 ```
 
 Any phase is skipped when its test already holds. A fix that changes the head sends the loop back to the first unmet test.
@@ -149,35 +132,22 @@ Each tick scans PRs, classifies them, and acts through separate switches. All si
 | `waiting` | Anything else |
 
 ```mermaid
-flowchart TD
-  T["prflow tick"] --> Gate{"paused, backing off,<br/>or lock held?"}
-  Gate -->|"yes"| Quiet["exit silently"]
-  Gate -->|"no"| Scan["Scan accounts"]
-  Scan --> Class["Classify each PR"]
-  Class --> Recon["Reconcile open dispatches"]
-  Recon --> A1["Cleanup: archive merged worktrees"]
-  A1 --> A2["Unblock: move Blocked cards"]
-  A2 --> A3["Board: set worktree columns"]
-  A3 --> A4["Dispatch: ci / comments / behind"]
-  A4 --> A5["Reviewers: review-requested"]
-  A5 --> Out["Report if changed"]
+flowchart LR
+  Scan["Scan + classify"] --> Recon["Reconcile dispatches"] --> Act["Cleanup, unblock,<br/>board, dispatch, reviewers"] --> Out["Report if changed"]
 ```
 
-A dispatch is one ledger row per item, version and kind. A version is the head SHA plus a digest of feedback, so new feedback is new work.
+A dispatch is one ledger row per item, version and kind. A version is the head SHA plus a digest of feedback, so new feedback is new work. Failed launches retry up to the attempt cap.
 
 ```mermaid
 stateDiagram-v2
   [*] --> planned
-  planned --> launched: brief sent
-  launched --> working: activity seen
-  working --> done: session idle, PR moved on
+  planned --> working: brief sent
+  working --> done: PR moved on
   working --> stale: lease expired
-  launched --> failed
-  failed --> planned: retry
   stale --> planned: retry
   stale --> abandoned: max attempts
-  abandoned --> [*]: item paused
   done --> [*]
+  abandoned --> [*]
 ```
 
 ### Dispatch
@@ -216,22 +186,15 @@ A bot runs `prflow` on a schedule. A cheap precheck decides whether the agent ru
 ```mermaid
 sequenceDiagram
   participant Orca as Orca automation
-  participant Pre as precheck script
-  participant Tools as repo-sync / prflow watch
+  participant Pre as Precheck
   participant Bot as Bot run
-  participant S as PR Pi sessions
-  participant N as Noel
-  Orca->>Pre: precheck
-  Pre->>Tools: run in parallel
-  Tools-->>Pre: PR and checkout changes
-  alt feed empty
+  participant S as PR sessions
+  Orca->>Pre: every tick
+  alt nothing new
     Pre-->>Orca: skip, no agent cost
   else something new
-    Pre-->>Orca: feed file
-    Orca->>Bot: start run
-    Bot->>Tools: prflow tick
-    Bot->>S: send next step to idle session
-    Bot-->>N: grouped report, or NO_REPLY
+    Pre-->>Bot: start run with feed
+    Bot->>S: prflow tick, send next steps
   end
 ```
 
@@ -257,16 +220,13 @@ sequenceDiagram
 sequenceDiagram
   participant PF as prflow
   participant Pi as Pi session
-  participant PR as /pr
   participant GH as GitHub
-  PF->>GH: scan (read-only)
+  PF->>GH: scan
   GH-->>PF: check failed
   PF->>Pi: brief "/pr url"
-  Pi->>PR: run lifecycle
-  PR->>GH: fix, push, rerun checks
-  PF->>GH: next tick
-  GH-->>PF: green
-  PF->>PF: dispatch done, card to In Review
+  Pi->>GH: fix, push
+  PF->>GH: next tick, green
+  PF->>PF: dispatch done
 ```
 
 ## 5. Observations
