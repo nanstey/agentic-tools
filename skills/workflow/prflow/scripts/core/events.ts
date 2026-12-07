@@ -24,6 +24,8 @@ export type EventType =
   | "review-started"
   /** GitHub shows a review by the reviewer's account on the dispatched head (state, head). */
   | "review-posted"
+  /** `/pr review` posted nothing at the PR's current head (dedup marker): the dispatch is done, the head reviewed. */
+  | "review-deduped"
   /** A Blocked worktree's unblock conditions held and prflow moved its card out. */
   | "unblocked"
   /** prflow moved a development worktree's board column to match its sessions and PR. */

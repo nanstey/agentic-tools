@@ -18,7 +18,7 @@ on while the "Bryce PR review watch" Orca automation still launches reviewers.
 
 ## Full review
 
-The review brief (`templates/briefs/review.md`, v6) makes every reviewer a full
+The review brief (`templates/briefs/review.md`, v7) makes every reviewer a full
 `review-code` coordinator: it dispatches each row the chosen depth requires,
 the candidate verifier, and the advisory validator as separate foreground
 `Agent` children, never `skip` depth, and at least `standard` unless a later
@@ -32,6 +32,18 @@ corrected retry, the `pr` skill's packet is `incomplete`: it publishes only a
 The reviewer runs `/pr review <pr_url>` as the configured account, with no mode argument. The
 `pr` skill owns freshness checks, event selection, disclosure, deduplication, and the GitHub write (its
 `references/06-review.md`). prflow adds no step and no packet of its own.
+
+When the `pr` skill's dedup rule skips publication (no new findings, no thread
+state change, same event as the account's latest review), it ends the run with
+the line `DEDUP <full head sha>`, and the brief has the reviewer keep that line
+last in its reply. Once the reviewer is idle (or gone, using its recorded last
+message) and the marker names the PR's current head, prflow records that head
+as reviewed (ledger `review-deduped:<dispatch id>`), closes the dispatch `done`
+with a `review-deduped` event, and does not nudge, mark stale, or start another
+review for that head. The report shows the item as waiting (`head already
+reviewed (no new findings)`). A marker naming any other head counts for
+nothing: the dispatch follows the normal ladder. A later push starts a new
+round as usual.
 
 Event policy (set by the `pr` skill, not by prflow): `APPROVE` for a complete clean packet,
 `REQUEST_CHANGES` for a complete changes-required packet, `COMMENT` for comment mode, an incomplete packet,
@@ -64,6 +76,8 @@ launched|working:
   own review on this head on GitHub,
     session idle/gone               -> done (session-finished)
   review no longer requested        -> done
+  idle/gone, last message ends
+    DEDUP <current head sha>        -> done (review-deduped), head reviewed
   idle, no review on this head      -> nudged once (review-nudge)
   idle again, or session closed     -> stale -> retry, attempts + 1
   lease expired                     -> stale
@@ -152,6 +166,7 @@ set <path> display name <branch>` once per worktree and name instead.
 | Submitted `APPROVED` | `approved` | `approved at <head8>` |
 | Submitted `CHANGES_REQUESTED` | `changes` | `changes requested at <head8>` |
 | Submitted `COMMENTED` | `reviewing` | `commented at <head8>` |
+| Deduplicated (`review-deduped`) | as for the account's latest review | `<verdict> at <review head8>, no new findings at <head8>` |
 
 ## Events
 
@@ -160,5 +175,6 @@ set <path> display name <branch>` once per worktree and name instead.
 | `dispatched` | A reviewer is planned (before the worktree is created) |
 | `review-started` | The reviewer launched: session, worktree |
 | `review-posted` | GitHub shows the account's review on the dispatched head: state, account, head8. Emitted once per finished dispatch |
+| `review-deduped` | `/pr review` posted nothing at the current head by its dedup rule (`DEDUP <sha>` marker): the dispatch is done and the head counts as reviewed; detail names the latest review it matched |
 | `archived` | The PR is closed or merged and the review worktree is safe to archive |
 | `dry-run`, `needs-decision`, `nudged`, `session-finished`, `session-stale`, `action-failed`, `abandoned`, `paused`, `rail-tripped` | As for Pi dispatch (`references/dispatch.md`) |

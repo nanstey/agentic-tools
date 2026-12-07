@@ -41,7 +41,7 @@ events about prflow itself. Types: `dispatched`, `nudged`, `interrupted`, `recov
 `docs-committed`, `paused`, `resumed`, `rail-tripped`, `action-failed` (an
 action failed; its dispatch is `failed`), `needs-decision` (prflow will not act
 and asks the user), `dry-run` (the action prflow would take), and the review
-events `review-started` and `review-posted`
+events `review-started`, `review-posted`, and `review-deduped`
 (`references/review.md`), and `unblocked` (a Blocked worktree's conditions held
 and prflow moved its card out; detail: path, old and new state, reason, and the
 new comment), and `worktree-status` (prflow moved a development worktree's
