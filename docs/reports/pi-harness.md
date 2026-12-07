@@ -32,11 +32,16 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-  Main["Main session"] -->|"exact model + thinking"| Gate{"strict dispatch"}
-  Gate -->|"allowed"| Roles["Five roles"]
-  Gate -->|"rejected"| X["fuzzy model, background,<br/>schedule, shadow profile"]
-  Roles -->|"result + provenance"| Main
+  Main["Main session<br/>decompose, integrate, verify"]
+  Jev["Jev tier classifier"] -.->|"quick .. premium"| Main
+  Main -->|"exact model + thinking"| Gate{"strict dispatch patch"}
+  Gate -->|"allowed"| R["scout / researcher / planner<br/>worker / reviewer"]
+  Gate -->|"rejected before spawn"| X["fuzzy model, background,<br/>schedule, shadow profile"]
+  R -->|"result + provenance"| Main
+  Main -->|"opposite family"| Rev["reviewer verdict"]
 ```
+
+Roles set capability, not model. Scout and reviewer are read-only. Planner writes only plan files. Researcher has scoped web tools. Worker is the only role that implements.
 
 ## 3. Self-improvement
 
@@ -45,12 +50,17 @@ The harness fixes its own skills, prompts and config through the same PR process
 ```mermaid
 flowchart TD
   A["Agent hits harness-caused friction"] --> B["report_harness_issue"]
-  B --> G{"scope gate:<br/>harness-caused?"}
-  G -->|"no"| Skip["skip"]
-  G -->|"yes"| C["Headless reflection<br/>reads the session log"]
-  C --> D["Up to 3 improvement workers,<br/>one worktree each"]
-  D --> P["/pr lifecycle with<br/>cross-family review"]
-  P --> M["Human merges"]
+  H["Human: /reflect or /self-improve now"] --> C
+  B -->|"run settles"| G{"scope gate<br/>System One: harness-caused?"}
+  G -->|"no"| Skip["skipped record"]
+  G -->|"yes"| C["Headless /reflect<br/>reads previous session log"]
+  C --> D{"real, not fixed,<br/>not already in review?"}
+  D -->|"no"| Stop["stop"]
+  D -->|"yes, up to 3"| E["pi-improve start<br/>new worktree + redacted brief"]
+  E --> F["/improve worker<br/>scope, implement, test"]
+  F --> P["bare /pr lifecycle<br/>CI + cross-family review"]
+  P --> R["ready PR, or draft with a reason"]
+  R --> M["Human merges"]
   M -.->|"install.sh"| Live["Live harness"]
 ```
 

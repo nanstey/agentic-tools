@@ -24,15 +24,63 @@ flowchart LR
 
 ## 2. `pr`
 
-Bare `/pr` runs the lifecycle for the user's own PR: create, publish, describe, sync, CI, review, threads, verify, ready. `merge` runs only on request. For another person's PR, `/pr` runs one report-only review.
+Bare `/pr` runs the lifecycle for the user's own PR. `merge` runs only on request (`automerge`). Any phase can also run alone. For another person's PR, `/pr` runs one report-only review.
 
-Main policies:
+### The lifecycle
 
-- **Draft before changes.** The PR becomes a draft before edits and returns to ready only if every gate passes.
-- **Five rounds per run.** Each fix needs a review before the next round.
-- **Cross-family review.** Review uses `review-code`, with a reviewer from the other model family.
+| Phase | Action | Purpose |
+| --- | --- | --- |
+| 0 | Resolve | Read PR facts and owner (own, other, fork) |
+| 1 | Create | Open a draft PR with Summary, Changes, Testing |
+| 2 | Publish | Commit and push one validated batch |
+| 3 | Describe | Keep the body and UI evidence current |
+| 4 | Sync | Rebase or restack onto base |
+| 5 | CI | Rerun cancelled jobs once, fix verified failures |
+| 6 | Review | Review at a chosen depth, fix or publish findings |
+| 7 | Threads | Fix feedback, reply, resolve, re-request reviewers |
+| 8 | Verify | Check that body claims cite current evidence |
+| 9 | Ready | Mark ready after every gate passes |
+| 10 | Merge | Squash-merge, only on request |
+
+```mermaid
+flowchart TD
+  S["pr run start"] --> R0["0 Resolve facts + owner"]
+  R0 --> O{"Owner"}
+  O -->|"other or fork"| RO["6 Report-only review"] --> E
+  O -->|"own"| N{"pr next"}
+  N -->|"PR absent"| P1["1 Create"]
+  N -->|"unpushed work"| P2["2 Publish"]
+  N -->|"stale body / no UI evidence"| P3["3 Describe"]
+  N -->|"behind / conflict"| P4["4 Sync"]
+  N -->|"check failed or missing"| P5["5 CI"]
+  N -->|"no matching packet"| P6["6 Review"]
+  N -->|"threads / re-request due"| P7["7 Threads"]
+  N -->|"claims lack evidence"| P8["8 Verify"]
+  N -->|"still draft"| P9["9 Ready"]
+  N -->|"automerge"| P10["10 Merge"]
+  P1 & P2 & P3 & P4 & P5 & P6 & P7 & P8 & P9 --> Snap["fresh snapshot"] --> N
+  N -->|"unknown fact"| J["needs_judgment:<br/>agent or System One answers"] --> N
+  N -->|"all met"| E["pr run end:<br/>complete / pending / forced / blocked"]
+  P10 --> E
+```
+
+The phase order is the priority. A head or base change forces a new snapshot. Round 5 is the limit: unresolved requests then end the run as `blocked`.
+
+### Ownership decides what runs
+
+| PR author | Bare `/pr` | Allowed writes |
+| --- | --- | --- |
+| Own | Full lifecycle | Create, push, edit body, reply, resolve, ready, re-request |
+| Other or fork | One report-only review, then stop | Reactions only. Publishing needs an explicit `/pr review` |
+
+### Policy
+
+- **Draft before changes.** The PR becomes a draft before edits and returns to ready only if every gate passes on the current head.
+- **Five rounds per run.** Each fix head needs a review before the next round.
+- **Review depth** (`skip`, `light`, `standard`, `deep`) comes from evidence, not size alone. `review-code` runs it, with a reviewer from the other model family.
 - **Trusted check policy.** Required checks come from repo policy. Zero observed checks never pass.
 - **Identity-keyed evidence.** A review is reusable only for the same base, head and policy hash.
+- **Force** overrides soft gates once and is never reported as clean.
 
 ### The shared PR library (`lib/pr/`)
 
@@ -52,14 +100,29 @@ Only `store.ts` does I/O. The rest is pure, so `prflow` and `pr` share the same 
 `pr` works as a state machine, but the state is not stored. On each step the agent reads fresh facts, and a pure function `nextPhase(facts)` returns the first phase that is not met, a named judgment question, or `complete`. The agent runs that phase, takes a new snapshot and asks again.
 
 ```mermaid
-flowchart TD
-  F["Fresh facts<br/>GitHub, git, store"] --> N{"nextPhase"}
-  N -->|"first unmet"| Act["Run that phase"]
-  N -->|"unknown fact"| J["Judgment question"]
-  N -->|"all met"| Done["complete"]
-  Act --> F
-  J --> F
+stateDiagram-v2
+  [*] --> Resolve
+  Resolve --> Create: no PR
+  Resolve --> Publish: local commits
+  Create --> Publish
+  Publish --> Describe
+  Describe --> Sync
+  Sync --> CI
+  CI --> Review
+  Review --> Threads
+  Threads --> Verify
+  Verify --> Ready
+  Ready --> Merge: automerge only
+  Ready --> Complete
+  Merge --> Complete
+  Review --> CI: fix pushed, new head
+  Threads --> CI: fix pushed, new head
+  Review --> Blocked: round 5 or gate failed
+  Complete --> [*]
+  Blocked --> [*]
 ```
+
+Any phase is skipped when its test already holds. A fix that changes the head sends the loop back to the first unmet test.
 
 The phase order is the priority: Create, Publish, Describe, Sync, CI, Review, Threads, Verify, Ready, Merge. An earlier problem always wins, so a review never runs against a head that is about to change.
 
@@ -86,8 +149,35 @@ Each tick scans PRs, classifies them, and acts through separate switches. All si
 | `waiting` | Anything else |
 
 ```mermaid
-flowchart LR
-  Scan["Scan"] --> Class["Classify"] --> Rails["Rails + ledger"] --> Act["Dispatch, review,<br/>cleanup, board sync"]
+flowchart TD
+  T["prflow tick"] --> Gate{"paused, backing off,<br/>or lock held?"}
+  Gate -->|"yes"| Quiet["exit silently"]
+  Gate -->|"no"| Scan["Scan accounts"]
+  Scan --> Class["Classify each PR"]
+  Class --> Recon["Reconcile open dispatches"]
+  Recon --> A1["Cleanup: archive merged worktrees"]
+  A1 --> A2["Unblock: move Blocked cards"]
+  A2 --> A3["Board: set worktree columns"]
+  A3 --> A4["Dispatch: ci / comments / behind"]
+  A4 --> A5["Reviewers: review-requested"]
+  A5 --> Out["Report if changed"]
+```
+
+A dispatch is one ledger row per item, version and kind. A version is the head SHA plus a digest of feedback, so new feedback is new work.
+
+```mermaid
+stateDiagram-v2
+  [*] --> planned
+  planned --> launched: brief sent
+  launched --> working: activity seen
+  working --> done: session idle, PR moved on
+  working --> stale: lease expired
+  launched --> failed
+  failed --> planned: retry
+  stale --> planned: retry
+  stale --> abandoned: max attempts
+  abandoned --> [*]: item paused
+  done --> [*]
 ```
 
 - **Dispatch.** For `ci`, `comments` and `behind`, `prflow` sends a brief to the one Pi session linked to the PR. It never messages a busy session and never creates a worktree for these briefs.

@@ -31,31 +31,76 @@ flowchart BT
 
 **L1 primitives.** The reusable base. Four groups: voice and format, methods that produce a plan or decision, one security analysis, and wrappers for single external tools. `scope` is the most reused: it fixes the diff base for the git and review skills.
 
-**L2 frameworks and analyzers.** Writing frameworks stack on each other: `bluf` builds on `concise`, and `prep`, `grow` and `write-docs` build on `bluf`. Analyzers each examine one thing (defects, design, function size, proof of a claim), and `risk-review` merges their output into one packet.
+**L2 frameworks and analyzers.** Writing frameworks stack on each other. Analyzers each examine one thing (defects, design, function size, proof of a claim), and `risk-review` merges their output into one packet.
+
+```mermaid
+flowchart LR
+  subgraph Writing["Writing frameworks"]
+    concise --> bluf
+    bluf --> prep
+    bluf --> bba["before-after-bridge"]
+    bluf --> grow
+    bluf --> wd["write-docs"]
+    deslop --> wd
+    terse --> wd
+  end
+  subgraph Quality["Code analyzers"]
+    complexity -->|"measurements"| refactor
+    bugs -->|"defects"| rr["risk-review"]
+    refactor -->|"design"| rr
+    security -->|"security row"| rr
+    verification -->|"claim proof"| rr
+  end
+  typesafe-ai --> jev["jev-ultrafast"]
+```
 
 **L3 operations.** Each skill does one job by calling L1 and L2: commit and branch work, one-pass build, screenshots as PR evidence, worktree bootstrap, repo setup.
 
 **L4 workflows.**
 
 ```mermaid
-flowchart LR
-  RC["review-code"] --> A["risk-review, refactor, complexity,<br/>security, bugs, verification"]
-  PR["pr"] --> RC
-  PR --> G["git, verification, visual-capture"]
+flowchart TD
+  RC["review-code"] --> RR["risk-review packet"]
+  RC --> RF["refactor --report"]
+  RC --> CX["complexity --full"]
+  RC --> SEC["security"]
+  RC --> BG["bugs"]
+  RC --> VER["verification (validator)"]
+  RC --> SCR["scrutiny contract"]
+  PR["pr lifecycle"] --> GIT["git: rebase, conflicts"]
+  PR --> RC
+  PR --> VER2["verification"]
+  PR --> VC["visual-capture"]
+  PR --> Scripts["pr CLI + lib/pr"]
 ```
 
 `review-code` runs the analyzers in separate contexts and merges them into one source-verified packet. `pr` owns one PR end to end and uses a TypeScript CLI for its deterministic rules. See [pr-and-prflow.md](pr-and-prflow.md).
 
 **L5 pipeline.** `idea-to-pr` sequences triage, discovery, planning, build, review and close-out. Each stage hands the next a compact packet and artifact paths.
 
+```mermaid
+flowchart LR
+  A["1 Triage"] --> B["2 Discovery<br/>scrutiny"]
+  B --> C["3 Planning<br/>planning"]
+  C --> D["4 Build<br/>flow-design, build,<br/>playwright-cli, visual-capture"]
+  D --> E["review-code fix"]
+  E --> F["git commit, pr"]
+  F --> G["5 Close-out<br/>reflect"]
+```
+
 **L6 autonomy.**
 
 ```mermaid
-flowchart LR
-  Orch["orca-orchestrator"] --> PF["prflow"]
-  Orch --> RS["repo-sync"]
-  PF --> HO["handoff"] --> I2P["idea-to-pr"]
-  PF -->|"brief"| PR["pr"]
+flowchart TD
+  Orch["orca-orchestrator<br/>scheduled bot runbook"] --> PF["prflow<br/>classify PRs, dispatch"]
+  Orch --> RS["repo-sync<br/>fast-forward main checkouts"]
+  Orch --> HO["handoff"]
+  PF --> HO
+  HO -->|"new Pi session in new worktree"| I2P["idea-to-pr"]
+  PF -->|"brief to session"| PR["pr"]
+  PF --> RC["review-code"]
+  RS --> GIT["git"]
+  OTS["orca-task-status<br/>card status per response"] -.->|"shared rule: lib/pr-state"| PF
 ```
 
 These skills schedule, dispatch and watch the lower layers. `orca-task-status` keeps each agent's board card current and shares one column rule with `prflow`.
