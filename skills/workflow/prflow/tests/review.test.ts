@@ -90,7 +90,7 @@ describe("review dispatch: dry run", () => {
   it("is the default and announces the exact target and brief once, creating nothing", async () => {
     const { w, s } = setup();
     const out = (await runTick(w, s, { omitFlag: true })).stdout;
-    assert.match(out, new RegExp(`dry-run Acme/x#5 review-requested: would create top-level Orca worktree prflow-review-${SLUG} on branch prflow-review/${SLUG} \\(orca-ide worktree create --repo id:rid1 --name prflow-review-${SLUG} --branch prflow-review/${SLUG} --pr 5 --no-parent --setup run --json, without the caller's Orca identity\\) for Acme/x, name it feature, then fetch origin pull/5/head, reset --hard ${HEAD}, verify HEAD, and launch a fresh Pi reviewer there; set status reviewing, comment reviewing ${H8}; brief review v6:\\n# Review Acme/x#5 at ${H8}`));
+    assert.match(out, new RegExp(`dry-run Acme/x#5 review-requested: would create top-level Orca worktree prflow-review-${SLUG} on branch prflow-review/${SLUG} \\(orca-ide worktree create --repo id:rid1 --name prflow-review-${SLUG} --branch prflow-review/${SLUG} --pr 5 --no-parent --setup run --json, without the caller's Orca identity\\) for Acme/x, name it feature, then fetch origin pull/5/head, reset --hard ${HEAD}, verify HEAD, and launch a fresh Pi reviewer there; set status reviewing, comment reviewing ${H8}; brief review v7:\\n# Review Acme/x#5 at ${H8}`));
     assert.match(out, /Run `\/pr review https:\/\/github\.com\/Acme\/widgets\/pull\/1` as `octocat`, with no mode argument/);
     assert.doesNotMatch(out, /report`|draft/i);
     assert.match(out, /No Orca writes are allowed/);
@@ -151,7 +151,7 @@ describe("review dispatch: live", () => {
       },
     };
     const out = (await runTick(w, s, { live: true, deps })).stdout;
-    assert.match(seen[0] ?? "", /^planned dispatched #1: brief review v6: create top-level Orca worktree prflow-review-x-5 .*; set status reviewing, comment reviewing c0ffee11$/);
+    assert.match(seen[0] ?? "", /^planned dispatched #1: brief review v7: create top-level Orca worktree prflow-review-x-5 .*; set status reviewing, comment reviewing c0ffee11$/);
     // The new worktree shows reviewing in the same tick, not Orca's default column until the next one.
     assert.deepEqual(w.effects, [`create-worktree ${SLUG}`, `link ${RPATH} 5`, `name ${RPATH} feature`, `review-fetch ${RPATH} 5`, `review-reset ${RPATH} ${HEAD}`, `launch ${RWT}`, `status ${RPATH} reviewing reviewing ${H8} `]);
     const d = s.dispatch(1);
@@ -445,6 +445,59 @@ describe("review dispatch: monitor and recovery", () => {
     assert.equal(w.effects.filter((e) => e === `launch ${RWT}`).length, 2);
     assert.equal(s.dispatch(1)?.attempts, 2);
     assert.match(w.sent.at(-1) ?? "", /## Previous attempt\n\nThis is attempt 2\. Attempt 1 ended: idle again after a nudge/);
+  });
+
+  describe("dedup marker", () => {
+    const OLD = "0ddba11000112233445566778899aabbccddeeff";
+    /** A launched reviewer whose account approved an earlier head. */
+    async function approvedEarlier() {
+      const { w, s } = await launched();
+      w.reviewPrs[KEY] = REQ({ reviews: [review(user(ME), "APPROVED", AFTER, "", OLD)] });
+      w.clock += 15 * MIN;
+      return { w, s };
+    }
+
+    it("finishes the dispatch at the current head without a nudge, stale, or second review, and keeps the latest verdict", async () => {
+      const { w, s } = await approvedEarlier();
+      session(w, RWT, "term_new1", "done", w.clock - MIN, `No new findings; nothing posted.\nDEDUP ${HEAD}`);
+      const out = (await runTick(w, s, { live: true })).stdout;
+      assert.match(out, /review-deduped Acme\/x#5 review-requested #1: \/pr review posted nothing at c0ffee11: no new findings since the APPROVED review at 0ddba110/);
+      assert.equal(s.dispatch(1)?.state, "done");
+      assert.ok(w.effects.includes(`status ${RPATH} review-approved approved at 0ddba110, no new findings at ${H8} --read`));
+      assert.doesNotMatch(out, /reviewer #1 finished but GitHub shows no review/);
+
+      w.clock += 15 * MIN;
+      await runTick(w, s, { live: true });
+      w.clock += 15 * MIN;
+      await runTick(w, s, { live: true });
+      assert.equal(types(s).filter((t) => t === "nudged" || t === "session-stale").length, 0);
+      assert.equal(w.effects.filter((e) => e.startsWith("send ") || e.startsWith("launch ")).length, 1, "no second review of the same head");
+      assert.equal(s.dispatch(1)?.state, "done");
+
+      // A later push starts a new round.
+      w.reviewPrs[KEY] = REQ({ head: NEW_HEAD, reviews: [review(user(ME), "APPROVED", AFTER, "", OLD)] });
+      w.unpushed[RPATH] = 1;
+      w.clock += 15 * MIN;
+      await runTick(w, s, { live: true });
+      assert.equal(s.findDispatch(KEY, "beefbeef", "review-requested")?.state, "launched");
+    });
+
+    it("gives no credit for a marker naming another head", async () => {
+      const { w, s } = await approvedEarlier();
+      session(w, RWT, "term_new1", "done", w.clock - MIN, `DEDUP ${OLD}`);
+      const out = (await runTick(w, s, { live: true })).stdout;
+      assert.doesNotMatch(out, /review-deduped/);
+      assert.match(out, /nudged Acme\/x#5 review-requested #1/);
+      assert.notEqual(s.dispatch(1)?.state, "done");
+    });
+
+    it("nudges as before when the final message has no marker", async () => {
+      const { w, s } = await approvedEarlier();
+      session(w, RWT, "term_new1", "done", w.clock - MIN, `Nothing new at ${HEAD}; no review posted.`);
+      const out = (await runTick(w, s, { live: true })).stdout;
+      assert.doesNotMatch(out, /review-deduped/);
+      assert.match(out, /nudged Acme\/x#5 review-requested #1/);
+    });
   });
 
   it("abandons after maxAttempts and pauses the item", async () => {

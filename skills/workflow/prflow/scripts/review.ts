@@ -24,6 +24,13 @@
  * session closes, idles again, or the lease runs out; retried until
  * `maxAttempts`, then abandoned and the item paused.
  *
+ * Dedup (in monitor, before the ladder): when `/pr review` posts nothing
+ * because its review would repeat the account's latest one, the reviewer ends
+ * with `DEDUP <full head sha>` (`dedupHead`). An idle or gone reviewer whose
+ * last message carries the marker for the PR's current head finishes its
+ * dispatch as `done` (`review-deduped`): no nudge, no stale, no second review
+ * of that head. A marker for any other head counts for nothing.
+ *
  * Reap (after monitor): emit `review-posted`; keep the worktree while the PR
  * is open. Close only idle prflow-launched terminal sessions after the idle
  * threshold. Cleanup archives after PR close/merge only when clean, no session
@@ -371,6 +378,48 @@ export function reviewFinished(d: Dispatch, item: Classification | undefined, pr
   return null;
 }
 
+/** The `/pr review` dedup marker: a line `DEDUP <full 40-hex head sha>` (see the `pr` skill, `references/06-review.md`). */
+const DEDUP_LINE = /^DEDUP ([0-9a-f]{40})[ \t]*$/gim;
+
+/** The head sha of the last dedup marker line in a reviewer's message, lowercase, or `null`. */
+export function dedupHead(text: string | null | undefined): string | null {
+  const all = [...(text ?? "").matchAll(DEDUP_LINE)];
+  return all.length ? (all[all.length - 1]?.[1] ?? "").toLowerCase() : null;
+}
+
+/** The account's newest submitted review of the PR on any head. */
+export function latestReview(pr: PrSnapshot): Review | null {
+  const mine = pr.reviews.filter((r) => r.author?.login.toLowerCase() === pr.account.toLowerCase() && r.at !== null && r.state !== "PENDING");
+  return mine.sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""))[0] ?? null;
+}
+
+const dedupRef = (d: Dispatch) => `review-deduped:${d.id}`;
+
+/**
+ * Finish a reviewer dispatch whose session ended with the dedup marker for the
+ * PR's current head: record the head as reviewed (ledger `review-deduped:<id>`),
+ * close the dispatch `done`, and emit `review-deduped`. `false` leaves the
+ * dispatch to the normal monitor.
+ */
+async function finishDeduped(c: Ctx, d: Dispatch, pr: PrSnapshot | undefined): Promise<boolean> {
+  if (!pr || d.state === "planned" || !d.worktree || !d.sessionHandle || reviewOnHead(pr, d.version)) return false;
+  const head = pr.headSha.toLowerCase();
+  if (!head.startsWith(d.version.toLowerCase())) return false;
+  const s = (await c.view.sessions(d.worktree)).find((x) => x.handle === d.sessionHandle);
+  // A live session counts only once idle with activity since the brief.
+  if (s && (s.state !== "done" || (s.lastActivityAt ?? 0) <= (d.sentAt ?? d.updatedAt))) return false;
+  const last = s ? s.lastMessage : d.lastMessage;
+  if (dedupHead(last) !== head) return false;
+  const now = c.ctx.now;
+  const prior = latestReview(pr);
+  const why = `/pr review posted nothing at ${d.version}: no new findings since ${prior ? `the ${prior.state} review at ${prior.commitOid?.slice(0, 8) ?? "?"}` : "the latest review"}`;
+  c.store.patchDispatch(d.id, { lastMessage: last }, now);
+  finishDispatch(c.store, now, c.store.dispatch(d.id) as Dispatch, "done", why);
+  c.store.addLedger({ at: now, item: d.item, version: d.version, kind: d.kind, outcome: "deduped", detail: why, dispatchId: d.id, source: "prflow", ref: dedupRef(d) });
+  c.store.appendEvent(now, { ...ev(d), type: "review-deduped", sessionHandle: d.sessionHandle, detail: why });
+  return true;
+}
+
 function nudgeText(c: Ctx, d: Dispatch, item: Classification | undefined, pr: PrSnapshot | undefined): string {
   const [repo, number] = d.item.split("#");
   return render(c.templates["review-nudge"], {
@@ -469,7 +518,9 @@ async function syncStatuses(c: ReviewCtx, result: ScanResult, items: Classificat
     }
     const dispatch = c.store.findDispatch(`${pr.repo}#${pr.number}`, h8, REVIEW_KIND);
     const own = pr.reviews.filter((r) => r.author?.login.toLowerCase() === pr.account.toLowerCase() && r.at !== null && r.state !== "PENDING" && r.commitOid === pr.headSha).sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
-    const posted = own[0];
+    // A deduplicated head shows the account's latest review, from an earlier head.
+    const deduped = !own.length && dispatch?.state === "done" && c.store.hasLedgerRef(dedupRef(dispatch)) ? latestReview(pr) : null;
+    const posted = own[0] ?? deduped ?? undefined;
     let status: string, comment: string;
     let unread: "--unread" | "--read" | undefined;
     let desiredUnread: boolean | undefined;
@@ -480,7 +531,7 @@ async function syncStatuses(c: ReviewCtx, result: ScanResult, items: Classificat
       comment = dispatch && OPEN_STATES.includes(dispatch.state as typeof OPEN_STATES[number]) ? `reviewing ${h8}` : item?.status.includes("required checks pending") ? `checks running on ${h8}` : `queued ${h8}`;
     } else {
       const mapping = posted.state === "APPROVED" ? [c.cfg.review.statuses.approved, "approved"] : posted.state === "CHANGES_REQUESTED" ? [c.cfg.review.statuses.changes, "changes requested"] : [c.cfg.review.statuses.reviewing, "commented"];
-      status = mapping[0] as string; comment = `${mapping[1]} at ${h8}`;
+      status = mapping[0] as string; comment = deduped ? `${mapping[1]} at ${deduped.commitOid?.slice(0, 8) ?? "?"}, no new findings at ${h8}` : `${mapping[1]} at ${h8}`;
       desiredUnread = false;
       if (!c.store.hasLedgerRef(postedRef) && wt.isUnread !== false) unread = "--read";
     }
@@ -515,6 +566,7 @@ export function makeReviewFlow(deps: TickDeps, store: Store, cfg: Config, templa
       for (const d of store.dispatchesOfKind(REVIEW_KIND, OPEN_STATES)) {
         const item = byKey.get(d.item.toLowerCase());
         const pr = prs.get(d.item.toLowerCase());
+        if (await finishDeduped(c, d, pr)) continue;
         await monitorOne(c, d, { moved: reviewFinished(d, item, pr), nudge: () => nudgeText(c, d, item, pr), busyLimit: false });
       }
       await reap(c, prs);
@@ -535,6 +587,7 @@ export function makeReviewFlow(deps: TickDeps, store: Store, cfg: Config, templa
         if (i.role !== "reviewer" || i.kind !== REVIEW_KIND) return i;
         const d = store.findDispatch(i.key, head8(i), REVIEW_KIND);
         if (!d || d.state !== "done") return i;
+        if (store.hasLedgerRef(dedupRef(d))) return { ...i, kind: "waiting", status: `head already reviewed (no new findings); ${i.status}`, nextAction: "none", owner: "others" };
         // The reviewer finished, but the item is still a review request: GitHub shows no review by the account on this head.
         return { ...i, owner: "you", nextAction: `reviewer #${d.id} finished but GitHub shows no review by ${i.account} on ${head8(i)}; review by hand or \`prflow recover ${d.id}\`` };
       });

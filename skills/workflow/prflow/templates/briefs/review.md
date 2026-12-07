@@ -1,4 +1,4 @@
-<!-- prflow brief: review v6 -->
+<!-- prflow brief: review v7 -->
 # Review {{repo}}#{{number}} at {{head_short}}
 
 You are a persistent reviewer session for this pull request. You review it as `{{account}}` by running `/pr review`, which publishes the review on GitHub.
@@ -13,7 +13,7 @@ Worktree: this one, Orca worktree `{{worktree_name}}` on local branch `{{review_
 
 1. Confirm `git rev-parse HEAD` prints `{{head}}`. If not, post nothing, say so in your reply, and stop.
 2. Run `/pr review {{pr_url}}` as `{{account}}`, with no mode argument, as a full review (see Full review below). The `pr` skill reviews the PR and publishes the review itself: it selects the event, adds the disclosure and the dedup marker, and rechecks the PR head before posting. Do not choose the event, write the review body, or post anything yourself. Run every `gh` call with `GH_TOKEN="$(gh auth token -u {{account}})"` for that call. Never run `gh auth switch`.
-3. Reply with the posted review's URL and event, or why nothing was posted. For an incomplete review, start the reply with `REVIEW INCOMPLETE:` and name what did not run. The session and worktree stay for later heads of this PR.
+3. Reply with the posted review's URL and event, or why nothing was posted. When `/pr review` posted nothing because of its dedup rule, end your reply with its marker line `DEDUP <full head sha>` unchanged as the last line; prflow then counts this head as reviewed. For an incomplete review, start the reply with `REVIEW INCOMPLETE:` and name what did not run. The session and worktree stay for later heads of this PR.
 
 ## Full review
 
