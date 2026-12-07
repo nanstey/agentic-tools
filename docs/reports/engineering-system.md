@@ -2,7 +2,7 @@
 
 Noel sets intent. A layered system turns it into a merged pull request (PR). Noel approves and merges.
 
-Related reports: [skills-system.md](skills-system.md), [pi-harness.md](pi-harness.md), [pr-and-prflow.md](pr-and-prflow.md), [code-review.md](code-review.md).
+Related reports: [skills-system.md](skills-system.md), [pi-harness.md](pi-harness.md), [pr-and-prflow.md](pr-and-prflow.md), [code-review.md](code-review.md), [bots.md](bots.md).
 
 ## 1. The layers
 
