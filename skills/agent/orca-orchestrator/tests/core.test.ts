@@ -151,6 +151,11 @@ test("planReplay: done feeds are dropped, in-flight feeds wait, the rest replay;
   assert.equal(many.dropped, 3);
   assert.equal(many.replay.length, MAX_PENDING);
   assert.equal(many.replay[0]?.shownIn[0]?.path, "/f/3", "the oldest are dropped");
+  const flying = Array.from({ length: 2 }, (_, i) => e(`/f/fly${i}`, NOW - 60_000));
+  const mixed = planReplay({ entries: [...flying, ...Array.from({ length: MAX_PENDING }, (_, i) => e(`/f/${i}`, NOW - 60 * 60_000 + i))] }, flying.map((x) => rec(x.shownIn[0]?.path ?? "", "dispatched")), NOW, T);
+  assert.equal(mixed.waiting.length, 2, "in-flight feeds are kept");
+  assert.equal(mixed.dropped, 2, "the drop count is what was removed");
+  assert.equal(mixed.replay.length + mixed.waiting.length, MAX_PENDING);
 });
 
 test("renderFeed puts health first and nests replayed sections", () => {

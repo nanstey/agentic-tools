@@ -62,7 +62,7 @@ So the precheck commits nothing to "handled" itself. It keeps each feed's own se
 | Still not final `--run-timeout-minutes` (default 30) after the feed | Replayed |
 | Run history unreadable | Replayed once the run timeout passes; the read error is a `Failures` entry |
 
-A replayed feed is shown again in this tick's feed, which makes the feed non-empty, so Orca starts a run. It stays pending, now also tied to the new feed, until any run that showed it completes. While runs keep failing, every tick replays and Orca retries the run, so work resumes on the first tick after the cause is fixed. At most 24 feeds are replayed; older ones are dropped with a note and stay in `<state>/feed/`.
+A replayed feed is shown again in this tick's feed, which makes the feed non-empty, so Orca starts a run. It stays pending, now also tied to the new feed, until any run that showed it completes. While runs keep failing, every tick replays and Orca retries the run, so work resumes on the first tick after the cause is fixed. Replayed and in-flight feeds together are capped at 24: the oldest replayed ones are dropped with a note and stay in `<state>/feed/`.
 
 A tick run by an agent (`ORCA_AGENT_SESSION_ID` set, as in [step 1](#workflow-each-bot-run) of a hand-started run) is read by that agent, so its feed, and every feed it replays, is handled at once.
 

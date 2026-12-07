@@ -318,7 +318,7 @@ export interface ReplayPlan {
   failed: { shown: Shown; outcome: RunOutcome }[];
   /** A run that read a pending feed completed: runs work again. */
   completed: boolean;
-  /** Feeds dropped beyond `MAX_PENDING`. */
+  /** Replayed feeds dropped so replayed plus in-flight feeds stay within `MAX_PENDING`. */
   dropped: number;
 }
 
@@ -348,9 +348,10 @@ export function planReplay(pending: Pending, runs: RunRecord[] | null, now: numb
       plan.failed.push(o);
     }
   }
-  const total = plan.replay.length + plan.waiting.length;
-  if (total > MAX_PENDING) {
-    plan.dropped = total - MAX_PENDING;
+  // In-flight feeds are never dropped; the oldest replayed ones make room.
+  const room = Math.max(0, MAX_PENDING - plan.waiting.length);
+  if (plan.replay.length > room) {
+    plan.dropped = plan.replay.length - room;
     plan.replay = plan.replay.slice(plan.dropped);
   }
   return plan;
