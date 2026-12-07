@@ -111,6 +111,98 @@ Run state and review packets are stored per PR identity. A packet is reusable on
 
 The skill text routes. The CLI decides: `core/` holds authorization, guards, the phase tests and resolution. `phases/` holds the I/O for body, stack, checks, docs-only, review, threads, ready and merge. Mutations need a run id, and every blocked result uses one form: `blocked: <gate> — <evidence>; unblock requires: <state>`.
 
+### The shared PR library (`lib/pr/`)
+
+A small, dependency-light library that both skills import, so "what is a PR" has one definition. It has four parts, re-exported from `lib/pr/index.ts`.
+
+| File | Role | Does I/O? |
+| --- | --- | --- |
+| `types.ts` | Normalized shapes: `PrSnapshot` (head, checks, reviews, comments, threads, review requests), `Classification`, `Kind`, `Owner` | No |
+| `github.ts` | One paginated GraphQL query (`PR_QUERY`) and `parsePr`, which turns its JSON into a `PrSnapshot` | Query text only; callers run `gh` |
+| `facts.ts` | Pure judgments over a snapshot: `summarizeChecks`, `unansweredFeedback`, `asksForChanges`, `informationalApproval`, with System One scores passed in as optional `Judgments` | No |
+| `store.ts` | The per-PR run and packet store (below) | Yes: one JSON file |
+
+Related: `lib/pr-state.ts` holds `checkState` (pass, fail, cancelled, pending) and `prColumn`, the board-column rule shared with `orca-task-status`.
+
+The split is deliberate. Types and facts are pure, so `prflow` can classify hundreds of PRs and `pr` can gate one PR with the same code and the same tests. Only `store.ts` touches disk. `prflow` reads it for one thing: `scan.ts` attaches a read-only `runState` note (packet verdict, rounds used, last completion) to a classification. That note never changes classification or dispatch.
+
+#### The store
+
+One file per PR at `<state dir>/agentic-tools/pr/<owner>-<repo>-<number>.json`:
+
+| Field | Holds |
+| --- | --- |
+| `runs` | One entry per `/pr` invocation: id, action, mode, `force`, `round` and `limit` (5), `drafted_for_changes`, `completion` |
+| `packets` | Review results keyed by `[base, head, policy]` |
+| `describedHeads` | Heads whose body was already judged current |
+| `docsOnlyResults` | Cached docs-only verdicts |
+| `cancelledCheckReruns` | Heads where a cancelled job was already rerun, so it reruns once |
+| `lastCompletion` | `complete`, `pending`, `forced` or `blocked` |
+
+Writes go through `updatePrStore`: take a lock file (`wx` create, stale after 10 s), read, apply the change, drop runs older than seven days, then write a temp file and rename it. Concurrent writers cannot lose each other's updates, and a crash cannot leave a half-written file. The parser validates every field and the identity, and `prStatePath` rejects unsafe owner or repo names.
+
+## 2b. The state machine model
+
+`pr` is a state machine in the practical sense: from the PR's current state it names the next action, and the action moves the PR to a new state. But it is **not** a stored state variable. The state is recomputed from facts on every step, and only the loop's bookkeeping is persisted.
+
+| Part | Where | Nature |
+| --- | --- | --- |
+| Facts | `core/facts.ts` | Read from GitHub, git and the store each time: exists, unpushed, behind, check outcome, packet complete, unresolved threads, draft |
+| Transition function | `core/lifecycle.ts` `nextPhase(facts, runState)` | Pure. Returns a phase, a `needs_judgment` question, or `complete` |
+| Actions | `phases/*.ts` | The only code that writes. Each changes the PR so one fact flips |
+| Memory | `lib/pr/store.ts` | Run id, round count, packets, "already done" markers |
+
+### How `nextPhase` decides
+
+1. If facts were never resolved, return phase 0 (Resolve).
+2. If the PR is someone else's or a fork, return phase 6 (report-only review) once, then `complete`.
+3. Otherwise test ten predicates in order and return the **first unmet** one. Each is a plain boolean over the facts object, for example `unpushed`, `behind`, `requiredCheckFailedOrMissing`, `packetComplete`, `unresolvedThreads > 0`, `isDraft`.
+4. After each test passes, check whether a fact is unknown and needs a named judgment (`description-staleness`, `ui-evidence`, `required-check-policy`, `claims-verification-evidence`). If so, return `needs_judgment` instead of guessing.
+5. If every test passes, return `complete`.
+
+Because the order is the priority, an earlier problem always wins. A stale description is fixed before CI, and CI before review, so a review never runs against a head that is about to change.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Resolve
+  Resolve --> Create: no PR
+  Resolve --> Publish: local commits
+  Create --> Publish
+  Publish --> Describe
+  Describe --> Sync
+  Sync --> CI
+  CI --> Review
+  Review --> Threads
+  Threads --> Verify
+  Verify --> Ready
+  Ready --> Merge: automerge only
+  Ready --> Complete
+  Merge --> Complete
+  Review --> CI: fix pushed, new head
+  Threads --> CI: fix pushed, new head
+  Complete --> [*]
+  Review --> Blocked: round 5 or gate failed
+  Blocked --> [*]
+```
+
+The diagram shows the order. In practice any phase can be skipped when its predicate already holds, and a fix that changes the head sends the loop back to the first unmet test, which is why Review and Threads point back to CI.
+
+### What moves the machine
+
+- **Facts change.** Each action alters the PR, the agent takes a fresh snapshot, and `pr next` runs again. No code advances a phase counter.
+- **A run id scopes the loop.** `pr run start` creates a run (id, action, mode, round 0 of 5). Every mutation needs `--run <id>`. `pr run end` records one of four completions: `complete`, `pending`, `forced`, `blocked`.
+- **Guards sit under the actions.** `authorize` maps action, mode and ownership to the allowed writes. `guard` demands a clean tree on the PR's own head. `push` rejects plain force and protected branches. `draft` must be recorded before a push to a non-draft PR. Every `gh` write must name an operation on a fixed allowlist.
+- **Failure is one shape.** A gate that cannot pass throws `blocked: <gate> — <evidence>; unblock requires: <state>`. The loop stops there instead of continuing on partial data.
+
+### Why this shape
+
+- **No stale state.** A cached "current phase" would drift when someone pushes, comments or merges outside the loop. Recomputing from facts makes every run self-healing and safe to resume.
+- **Testable.** `nextPhase` is a pure function of two plain objects, so each transition is a unit test with no GitHub.
+- **Judgment is explicit.** Where code cannot decide, it returns a named question, and the answer comes from the agent, or from System One for `ui-evidence`. The machine never silently guesses.
+- **Identity beats time.** Reuse of work is keyed by base, head and policy hash, not by "recently". A new head makes old packets unmatchable.
+
+`prflow` uses the same idea at a different scale. Its dispatch table is a stored state machine (see section 3) because it must survive across ticks. `pr`'s lifecycle is stateless because one agent session drives it.
+
 ## 3. `prflow`: the fleet watcher
 
 ### Classifier
@@ -245,7 +337,7 @@ The same loop covers `comments` and `behind`. For a review request, the session 
 
 | Code | Used by | Purpose |
 | --- | --- | --- |
-| `lib/pr/` | `pr`, `prflow` | PR fact types and parsing (`facts.ts`, `types.ts`); per-PR run and packet store (`store.ts`, used by `pr`) |
+| `lib/pr/` | `pr`, `prflow` | PR fact types and parsing (`facts.ts`, `types.ts`); per-PR run and packet store (`store.ts`; `prflow` reads it only to annotate a classification) |
 | `lib/pr-state.ts` | `pr`, `prflow`, `orca-task-status` (via `lib/task-status.ts`) | One board-column rule and PR state helpers |
 | `lib/blocked.ts` | `orca-task-status`, `prflow` | Blocked records and unblock conditions |
 | `lib/system-one.ts` | `pr`, `prflow` | Jev questions: UI evidence, feedback triage, idle-session check |
