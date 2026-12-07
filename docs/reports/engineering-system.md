@@ -72,7 +72,7 @@ flowchart LR
   Lib --> Tools
 ```
 
-Skill categories (the catalog is 50+ skills):
+Skill categories (the catalog is 47 skills):
 
 | Category | Skills |
 | --- | --- |
