@@ -34,24 +34,13 @@ Each layer uses only the layer below it. GitHub state flows back up, so everythi
 5. Noel reviews and merges.
 
 ```mermaid
-flowchart TB
-  A["/handoff task"] --> B["New Orca worktree + standalone Pi session"]
-  B --> C["idea-to-pr (autopilot or gated)"]
-  C --> D["1 Triage: acceptance + risk"]
-  D --> E["2 Discovery: scouts"]
-  E --> F["3 Planning: plan file"]
-  F --> G{"gated?"}
-  G -->|"yes"| H["Noel approves plan"]
-  G -->|"no"| I
-  H --> I["4 Build: build, QA, visual evidence"]
-  I --> J["review-code fix:<br/>quality, refactor, security"]
-  J --> K["git commit, then /pr lifecycle"]
-  K --> L["5 Close-out audit"]
-  L --> M["Noel merges"]
-  Bots["Bots"] -.->|"nudge, set board column"| B
+flowchart LR
+  Task["Task"] --> WT["Worktree + Pi session"] --> I2P["idea-to-pr"] --> PR["PR lifecycle"] --> Merge["Noel merges"]
+  Bots["Bots"] -.->|"nudge, set board column"| WT
+  PR --> GH["GitHub"] -.->|"PR state"| Bots
 ```
 
-The Orca board column is derived from PR facts, not typed by hand. A shared rule picks it for both `prflow` and `orca-task-status`.
+The Orca board column is derived from PR facts, not typed by hand. Details: [skills-system.md](skills-system.md) and [pr-and-prflow.md](pr-and-prflow.md).
 
 ## 3. Bots
 
@@ -59,44 +48,19 @@ Bots are scheduled Pi agents in Orca. Each has an identity file, a memory file o
 
 | Bot | Job |
 | --- | --- |
-| Pingu | Watches all PRs. Classifies them, sends briefs to PR sessions, syncs board columns, launches reviews, reports only what needs Noel. |
+| Pingu | Watches all PRs and sends each one's session the next step. Reports only what needs Noel. |
 | Stripes | Keeps the widget-refresh project record current and hands its tasks to worker sessions. |
 
-A cheap precheck script runs before each tick. It starts an agent run only when something changed, so most ticks cost nothing. When nothing needs Noel, the bot stays silent.
-
-```mermaid
-sequenceDiagram
-  participant Orca as Orca automation (every 10 min)
-  participant Pre as precheck script
-  participant Tools as repo-sync / prflow watch
-  participant Bot as Pingu run
-  participant S as PR Pi sessions
-  participant N as Noel
-  Orca->>Pre: precheck
-  Pre->>Tools: run in parallel
-  Tools-->>Pre: PR and checkout changes
-  alt feed empty
-    Pre-->>Orca: skip, no agent cost
-  else something new
-    Pre-->>Orca: feed file
-    Orca->>Bot: start run
-    Bot->>Tools: prflow tick (classify, brief, sync columns)
-    Bot->>S: send next step to idle session
-    Bot-->>N: status-grouped report, or NO_REPLY
-  end
-```
-
-Stripes follows the same pattern for its project record. It turns task files into handoffs to worker sessions and records the PR results back.
+A cheap precheck script runs before each tick and starts an agent run only when something changed. When nothing needs Noel, the bot stays silent. The PR logic that Pingu runs is in [pr-and-prflow.md](pr-and-prflow.md).
 
 ```mermaid
 flowchart TB
   Noel(("Noel")) -->|"intent, approvals, merges"| Bots
   subgraph Bots
-    Pingu["Pingu: all PRs, all repos"]
+    Pingu["Pingu: all PRs"]
     Stripes["Stripes: widget-refresh tasks"]
   end
-  Pingu -->|"nudge, set column"| Sess["Pi sessions in worktrees"]
-  Stripes -->|"handoff, nudge"| Sess
+  Bots -->|"nudge, handoff"| Sess["Pi sessions in worktrees"]
   Sess -->|"/pr lifecycle"| GH["GitHub"]
   GH -->|"PR facts"| Bots
   Bots -->|"Needs you items"| Noel
@@ -109,12 +73,9 @@ Noel keeps irreversible decisions. Bots keep the toil.
 | Action | Owner |
 | --- | --- |
 | Merge | Noel, or an explicit `/pr merge` under its gates |
-| Review of another person's PR | A `prflow` reviewer session, through `/pr review` |
 | Blocked or Paused cards | Manual only |
 | Product decisions, spend, access | Bot raises a `Needs you` item |
 | Secrets | Never stored in memory. A per-account `GH_TOKEN` selects the identity. |
-
-Every side effect in `prflow` has its own dry-run switch and a rail (concurrency, loop and attempt limits).
 
 ## 5. Why it works
 
@@ -123,6 +84,7 @@ Every side effect in `prflow` has its own dry-run switch and a rail (concurrency
 - **Cheap watchers, expensive workers.** Prechecks gate model runs.
 - **One owner per PR.** One Pi session handles a PR. Bots message it and do not start a second.
 - **Independent verification.** A reviewer from the other model family checks work before a PR is ready.
+- **Safe by default.** Each bot side effect has its own switch and limits. See [pr-and-prflow.md](pr-and-prflow.md).
 
 ## 6. Risks
 

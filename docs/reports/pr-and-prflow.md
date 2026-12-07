@@ -180,12 +180,76 @@ stateDiagram-v2
   done --> [*]
 ```
 
-- **Dispatch.** For `ci`, `comments` and `behind`, `prflow` sends a brief to the one Pi session linked to the PR. It never messages a busy session and never creates a worktree for these briefs.
-- **State is stored here.** A dispatch is a ledger row with states from planned to done. Rows survive crashes, because a tick runs again later.
-- **Reviews.** For a review request, `prflow` launches a reviewer session in a persistent worktree. The session runs `/pr review`, which posts one GitHub review.
-- **Board upkeep.** `prflow` moves worktree cards between columns and moves Blocked cards out when their recorded conditions hold.
-- **Rails.** Caps on open dispatches, loops, attempts and reviewers. Backoff after failures.
-- **Safety.** No account switching. Every `gh`, `git` and Orca call passes an allowlist. Remote branches are never deleted.
+### Dispatch
+
+For `ci`, `comments` and `behind`, `prflow` sends a brief to the one Pi session linked to the PR.
+
+1. Find the one Orca worktree linked to the PR. None or several raises a one-time `needs-decision`. `prflow` never creates a worktree for these briefs.
+2. If a Pi session is busy, wait. After 45 minutes, a lone busy terminal is interrupted and given the brief.
+3. An idle session gets the brief as a handoff message. A fresh Pi is launched beside an idle chat.
+4. An idle session with unfinished work gets one nudge. A confident question or outside blocker becomes `needs-decision` ("waiting on you").
+
+Before any launch, message or close, the row and an event are written. A crash can then adopt the session that appeared.
+
+### Reviews
+
+For a review request on a new head, `prflow` keeps one persistent worktree per PR, resets it to the exact SHA, and launches a reviewer session. The session runs `/pr review`, which posts one GitHub review. If a required reviewer could not run, the review is `COMMENT` only and starts with `REVIEW INCOMPLETE:`. `pr` chooses the event: `APPROVE` for a complete clean packet, `REQUEST_CHANGES` for a complete packet with required changes.
+
+### Board upkeep
+
+Both `prflow` and `orca-task-status` use one rule (`prColumn` in `lib/pr-state.ts`).
+
+| State | Column |
+| --- | --- |
+| Agent working or open dispatch | In Progress |
+| Merged, or approved with green checks and clean merge state | Done |
+| Failing check, conflicts, changes requested, unanswered feedback | Needs Attention |
+| Other open PR | In Review |
+| No PR or draft, nothing running | Unchanged |
+
+`prflow` also moves a Blocked card out when every recorded condition holds (`checks-pass`, `pr-approved`, `pr-merged`). A `manual` condition always waits for a person.
+
+### How a bot runs it
+
+A bot runs `prflow` on a schedule. A cheap precheck decides whether the agent run is worth starting.
+
+```mermaid
+sequenceDiagram
+  participant Orca as Orca automation
+  participant Pre as precheck script
+  participant Tools as repo-sync / prflow watch
+  participant Bot as Bot run
+  participant S as PR Pi sessions
+  participant N as Noel
+  Orca->>Pre: precheck
+  Pre->>Tools: run in parallel
+  Tools-->>Pre: PR and checkout changes
+  alt feed empty
+    Pre-->>Orca: skip, no agent cost
+  else something new
+    Pre-->>Orca: feed file
+    Orca->>Bot: start run
+    Bot->>Tools: prflow tick
+    Bot->>S: send next step to idle session
+    Bot-->>N: grouped report, or NO_REPLY
+  end
+```
+
+### Rails and safety
+
+| Rail | Default | Effect |
+| --- | --- | --- |
+| `maxOpen` | 6 | Cap on dispatches that start a Pi session |
+| `loopSameVersion` / `loopAcrossVersions` | 3 / 8 per 24 h | Pause the item |
+| `maxAttempts` | 3 | Abandon and pause the item |
+| `leaseMinutes` | 45 | Mark an idle dispatch stale |
+| `review.maxConcurrent` | 2 | Reviewers open at once |
+
+- **Dry run.** Four switches default to dry run: `actions`, `dispatch`, `review` and `worktreeStatus`. `tick --dry-run` forces all of them on.
+- **Backoff.** A failed tick delays later ticks.
+- **Accounts.** No `gh auth switch`. Each account uses its own token.
+- **Allowlist.** Every `gh`, `git` and Orca call passes an allowlist. Remote branches are never deleted.
+- **Busy sessions.** Never message, nudge or close a busy session.
 
 ## 4. Together
 
