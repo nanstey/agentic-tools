@@ -61,7 +61,7 @@ export function makeEvent(now: number, e: EventInput): PrflowEvent {
   };
 }
 
-/** One feed line, e.g. `- 2026-01-10 12:00Z rail-tripped A/x#1 ci: loop breaker ...`. */
+/** One feed line, e.g. `- 2026-01-10 12:00Z rail-tripped cap maxOpen=6 reached...`. */
 export function renderEvent(e: PrflowEvent): string {
   const ts = e.ts.slice(0, 16).replace("T", " ") + "Z";
   const subject = [e.item ?? "prflow", e.kind, e.dispatchId !== null ? `#${e.dispatchId}` : null].filter(Boolean).join(" ");

@@ -227,7 +227,7 @@ Rules that hold throughout:
   lease later.
 - No worktree, or several matches: `needs-decision` once per item version.
 - `ci` and `behind` briefs wait for running checks to finish.
-- Caps, the loop breaker, pauses, and legacy dedupe apply through
+- The cap, pauses, and legacy dedupe apply through
   `beginDispatch`. The sessionless `cleanup` and `unblock` actions skip the `maxOpen` cap.
 
 ## Idle-session check
@@ -326,8 +326,6 @@ brief and why.
 
 `prflow recover <dispatchId>` resets one dispatch: an open one is marked
 `stale` first, so the next tick replaces its session; a `failed`, `stale`, or
-`abandoned` one goes back to `stale` with 0 attempts. A `recovered` ledger row
-restarts the item's loop-breaker count, and a pause caused by this dispatch or
-the loop breaker is lifted (any other pause stays). A `done` dispatch cannot be
+`abandoned` one goes back to `stale` with 0 attempts. A pause caused by this dispatch is lifted (any other pause stays). A `done` dispatch cannot be
 recovered. The retry runs only while the PR still has the same version and
 kind; otherwise the new version gets its own dispatch anyway.

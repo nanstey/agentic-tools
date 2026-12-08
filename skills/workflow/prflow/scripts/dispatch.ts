@@ -3,7 +3,7 @@
  * planned -> launched -> working -> done | failed | stale | abandoned.
  *
  * `beginDispatch` is the only way to start work. It enforces idempotency on
- * (item, version, kind), pauses, retries, the loop breaker, and the `maxOpen` cap
+ * (item, version, kind), pauses, retries, and the `maxOpen` cap
  * (sessionless kinds skip the cap), then
  * writes the `planned` row, a `started` ledger row, and the caller's event, all
  * before the caller performs any side effect.
@@ -11,7 +11,7 @@
 import type { Rails } from "./core/config.ts";
 import type { EventInput } from "./core/events.ts";
 import { legacyCovers } from "./core/legacy.ts";
-import { capWindow, checkStart, DAY_MS, isOpen, isSessionless, leaseExpired, type DispatchState } from "./core/rails.ts";
+import { capWindow, checkStart, isOpen, isSessionless, leaseExpired, type DispatchState } from "./core/rails.ts";
 import type { Kind } from "../../../../lib/pr/types.ts";
 import type { Dispatch, Store } from "./store.ts";
 
@@ -73,15 +73,8 @@ export function beginDispatch(store: Store, ctx: TickContext, req: StartRequest)
 
   const verdict = checkStart(rails, {
     open: store.openDispatches().filter((d) => !isSessionless(d.kind)).length,
-    sameVersion: store.countStarts(now - DAY_MS, item, version),
-    acrossVersions: store.countStarts(now - DAY_MS, item),
   }, isSessionless(kind));
-  if (!verdict.ok && verdict.rail === "loop") {
-    store.appendEvent(now, { ...ev, type: "rail-tripped", detail: `loop breaker: ${verdict.reason}` });
-    pauseItem(store, now, item, `loop breaker: ${verdict.reason}`, { version, kind });
-    return { ok: false, reason: `loop breaker: ${verdict.reason}` };
-  }
-  if (!verdict.ok && verdict.rail === "cap") {
+  if (!verdict.ok) {
     const key = `cap-announced:${capWindow(verdict.cap, ctx.tickId)}`;
     if (store.getMeta(key) === null) {
       store.setMeta(key, String(now));

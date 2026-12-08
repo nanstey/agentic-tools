@@ -115,8 +115,8 @@ describe("parseConfig", () => {
     assert.deepEqual(cfg.rails, { ...DEFAULT_RAILS, maxOpen: 2, leaseMinutes: 10 });
   });
 
-  it("ignores the removed startsPerTick, perHour, and perDay rails", () => {
-    const cfg = parse({ accounts: [{ login: "a" }], rails: { startsPerTick: 6, perHour: 12, perDay: 100000, maxOpen: 7 } });
+  it("ignores the removed startsPerTick, perHour, perDay, and loop rails", () => {
+    const cfg = parse({ accounts: [{ login: "a" }], rails: { startsPerTick: 6, perHour: 12, perDay: 100000, loopSameVersion: 3, loopAcrossVersions: 8, maxOpen: 7 } });
     assert.deepEqual(cfg.rails, { ...DEFAULT_RAILS, maxOpen: 7 });
   });
 

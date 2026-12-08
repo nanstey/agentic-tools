@@ -594,22 +594,6 @@ export class Store {
     }));
   }
 
-  /** Count `started` ledger rows since `since`, optionally for one item and version. */
-  countStarts(since: number, item?: string, version?: string): number {
-    let sql = "SELECT COUNT(*) AS n FROM ledger WHERE outcome = 'started' AND at > ?";
-    const args: (string | number)[] = [since];
-    if (item !== undefined) {
-      // `prflow recover` restarts the loop breaker's count for the item.
-      sql += " AND item = ? AND at > COALESCE((SELECT MAX(at) FROM ledger WHERE outcome = 'recovered' AND item = ?), 0)";
-      args.push(item, item);
-    }
-    if (version !== undefined) {
-      sql += " AND version = ?";
-      args.push(version);
-    }
-    return Number((this.db.prepare(sql).get(...args) as Row).n);
-  }
-
   // ---- judgments ----
 
   /** Cached System One answer for a review or comment node, question version, and body hash; `null` when not asked yet. */

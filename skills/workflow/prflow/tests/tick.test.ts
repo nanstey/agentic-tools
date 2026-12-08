@@ -13,6 +13,17 @@ import { cfg, fakeTickDeps, MIN, T0, tempStore, world } from "./state-helpers.ts
 const BEHIND = prResponse({ merge: "BEHIND", decision: null });
 
 describe("tick", () => {
+  it("lifts a leftover loop breaker pause, records a resumed event, and keeps other pauses", async () => {
+    const s = tempStore();
+    const w = world();
+    s.pauseItem("Acme/x#1", "loop breaker: 8 starts across versions in 24h (limit 8)", T0);
+    s.pauseItem("Acme/y#2", "manual", T0);
+    await tick(fakeTickDeps(w), s, cfg(), { dryRun: true });
+    assert.equal(s.item("Acme/x#1")?.paused, false);
+    assert.equal(s.item("Acme/y#2")?.paused, true);
+    assert.ok(s.readEventsFrom(0).events.some((e) => e.type === "resumed" && e.item === "Acme/x#1"));
+  });
+
   it("prints the report on the first tick, then stays silent while nothing changes", async () => {
     const s = tempStore();
     const w = world({ prs: { "Acme/x#1": BEHIND } });
@@ -242,6 +253,5 @@ describe("importLegacy", () => {
         "Acme/y#2 20b3ff8a review-requested - legacy:pr-watch",
       ],
     );
-    assert.equal(s.countStarts(0), 0, "legacy rows do not count toward caps or the loop breaker");
   });
 });

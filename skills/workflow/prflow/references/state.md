@@ -32,7 +32,7 @@ prflow also reads `${XDG_STATE_HOME:-~/.local/state}/agentic-tools/blocked.json`
 One JSON object per line:
 
 ```json
-{"ts":"2026-01-12T17:00:00.000Z","type":"paused","item":"acme/widgets#12","version":null,"kind":null,"dispatchId":null,"sessionHandle":null,"detail":"loop breaker: 3 starts for this version in 24h (limit 3)"}
+{"ts":"2026-01-12T17:00:00.000Z","type":"paused","item":"acme/widgets#12","version":null,"kind":null,"dispatchId":null,"sessionHandle":null,"detail":"dispatch #4 abandoned after 3 attempts ended failed"}
 ```
 
 Every key is always present; unknown values are `null`. `item` is `null` for
@@ -82,7 +82,7 @@ failed | stale -> planned   (retry, attempts + 1)
 - **Retries:** a `failed` or `stale` dispatch may start again until it reaches
   `maxAttempts`; then it becomes `abandoned`, the item is paused, and prflow
   emits `abandoned` and `paused`. `prflow recover <id>` resets a dispatch to
-  `stale` with 0 attempts and restarts the item's loop-breaker count.
+  `stale` with 0 attempts.
 - **Legacy:** a dispatch is skipped when an imported legacy entry has the same
   item, kind, and head sha prefix (and comment timestamp, when recorded).
 
@@ -94,7 +94,6 @@ All limits come from the config `prflow.rails` object; see `SKILL.md` for defaul
 | --- | --- |
 | Cap: `maxOpen` open dispatches | The start waits for a later tick. `rail-tripped` is emitted once per tick. Only dispatches that start a Pi session count and are capped; `cleanup` and `unblock` skip the cap |
 | Reviewers: `prflow.review.maxConcurrent` (default 2) | Reviewer dispatches open at once; more wait, with `rail-tripped` once per tick. In dry run it caps announcements per tick |
-| Loop breaker: `loopSameVersion` starts for one item and version, or `loopAcrossVersions` starts for one item, in 24 hours | The item is paused; `rail-tripped` and `paused` are emitted |
 | Backoff: `backoffBaseMinutes`, doubling to `backoffMaxMinutes` | After a failed tick, ticks before the next allowed time exit 0 with no output |
 | Poll budget: `pollBudgetSeconds` | A scan that takes longer fails the tick |
 | Child timeout: `childTimeoutSeconds` | Each `gh`, `git`, or `orca-ide` process is killed after this and counts as failed |
