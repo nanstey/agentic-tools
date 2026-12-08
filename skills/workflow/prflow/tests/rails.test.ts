@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { DEFAULT_RAILS } from "../scripts/core/config.ts";
 import { backoffMs, canTransition, capWindow, checkStart, leaseExpired, MINUTE_MS, type DispatchState, type StartCounts } from "../scripts/core/rails.ts";
 
-const zero: StartCounts = { open: 0, sameVersion: 0, acrossVersions: 0 };
+const zero: StartCounts = { open: 0 };
 
 describe("checkStart", () => {
   it("allows a start under every limit", () => {
@@ -23,25 +23,6 @@ describe("checkStart", () => {
     const full = { ...zero, open: DEFAULT_RAILS.maxOpen };
     assert.equal(checkStart(DEFAULT_RAILS, full).ok, false);
     assert.deepEqual(checkStart(DEFAULT_RAILS, full, true), { ok: true });
-    const v = checkStart(DEFAULT_RAILS, { ...full, sameVersion: 3 }, true);
-    assert.equal(v.ok === false && v.rail, "loop", "the loop breaker still applies");
-  });
-
-  it("trips the loop breaker at 3 starts for one version", () => {
-    assert.equal(checkStart(DEFAULT_RAILS, { ...zero, sameVersion: 2, acrossVersions: 2 }).ok, true);
-    const v = checkStart(DEFAULT_RAILS, { ...zero, sameVersion: 3, acrossVersions: 3 });
-    assert.equal(v.ok === false && v.rail, "loop");
-  });
-
-  it("trips the loop breaker at 8 starts across versions", () => {
-    assert.equal(checkStart(DEFAULT_RAILS, { ...zero, acrossVersions: 7 }).ok, true);
-    const v = checkStart(DEFAULT_RAILS, { ...zero, acrossVersions: 8 });
-    assert.ok(v.ok === false && v.rail === "loop" && v.reason.includes("across versions"));
-  });
-
-  it("prefers the loop breaker over a full cap", () => {
-    const v = checkStart(DEFAULT_RAILS, { ...zero, open: 9, sameVersion: 3 });
-    assert.equal(v.ok === false && v.rail, "loop");
   });
 
   it("uses configured limits", () => {

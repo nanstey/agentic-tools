@@ -84,9 +84,9 @@ const USAGE = `Usage: prflow <command> [options]
   resume         Resume prflow, one item (--item), or prflow and every
                  item (--all).
   recover <id>   Give one dispatch a fresh start: mark it stale (or reopen it
-                 when failed, stale, or abandoned), reset its attempts and the
-                 item's loop breaker count, and lift a pause it caused. The
-                 next tick retries it while the PR still needs that work.
+                 when failed, stale, or abandoned), reset its attempts, and lift a
+                 pause it caused. The next tick retries it while the PR
+                 still needs that work.
   import-legacy  Import the legacy automations' dispatched.txt files into the
                  ledger (idempotent; reads them only).
   config         Print the resolved accounts and where they came from.

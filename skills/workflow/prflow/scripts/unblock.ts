@@ -10,7 +10,7 @@
  * as `needs-decision` and never moved. Paused cards and prflow review
  * worktrees are never touched. `prflow.actions.dryRun` (or `tick --dry-run`)
  * only announces the move. Live moves go through `beginDispatch` (kind
- * `unblock`), so pauses, the loop breaker, and per-version dedup apply; it
+ * `unblock`), so pauses and per-version dedup apply; it
  * starts no Pi session, so the `maxOpen` cap does not.
  */
 import { evaluate, parseConditions, type BlockedRecord, type Condition, type Facts, type OwnPrFacts } from "../../../../lib/blocked.ts";

@@ -96,8 +96,8 @@ export function resume(store: Store, now: number, target: { item?: string; all?:
 /**
  * `prflow recover <id>`: give one dispatch a fresh start. An open dispatch is
  * marked stale (the next tick closes its session and launches a new one); a
- * failed, stale, or abandoned one is reopened. Attempts and the item's loop
- * breaker count restart from zero, and a pause this dispatch caused is lifted.
+ * failed, stale, or abandoned one is reopened. Attempts restart from zero, and a pause
+ * this dispatch caused is lifted.
  * The next tick retries it while the PR still needs the same work.
  */
 export function recover(store: Store, now: number, id: number): string {
@@ -121,7 +121,7 @@ export function recover(store: Store, now: number, id: number): string {
   const item = store.item(d.item);
   if (item?.paused) {
     const reason = item.pausedReason ?? "";
-    if (reason.includes(`dispatch #${id} `) || reason.startsWith("loop breaker")) {
+    if (reason.includes(`dispatch #${id} `)) {
       store.resumeItem(d.item);
       store.appendEvent(now, { type: "resumed", item: d.item, detail: `prflow recover #${id}` });
       out.push(`resumed ${d.item}`);

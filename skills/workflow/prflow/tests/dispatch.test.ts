@@ -51,7 +51,7 @@ describe("beginDispatch", () => {
 
   it("retries a failed dispatch on the same row, then abandons it and pauses the item", () => {
     const s = tempStore();
-    const rails = { maxAttempts: 2, loopSameVersion: 99 };
+    const rails = { maxAttempts: 2 };
     startAndClose(s, ctx(T0, rails), req());
     const retry = beginDispatch(s, ctx(T0 + MIN, rails), req());
     assert.ok(retry.ok);
@@ -74,32 +74,15 @@ describe("beginDispatch", () => {
     assert.equal(s.openDispatches().length, 0);
   });
 
-  it("trips the loop breaker on the 4th start of one version in 24h, pauses the item, and emits events", () => {
+  it("never pauses an item for many starts in 24h", () => {
     const s = tempStore();
     const rails = { maxAttempts: 99 };
-    for (let i = 0; i < 3; i++) startAndClose(s, ctx(T0 + i * MIN, rails), req());
-    const r = beginDispatch(s, ctx(T0 + 3 * MIN, rails), req());
-    assert.ok(!r.ok && r.reason.startsWith("loop breaker"));
-    assert.equal(s.item("Acme/x#1")?.paused, true);
-    assert.deepEqual(types(s).slice(-2), ["rail-tripped Acme/x#1", "paused Acme/x#1"]);
-    // Other items are unaffected.
-    assert.ok(beginDispatch(s, ctx(T0 + 3 * MIN, rails), req("Acme/y#2")).ok);
-  });
-
-  it("forgets starts older than 24h", () => {
-    const s = tempStore();
-    const rails = { maxAttempts: 99 };
-    for (let i = 0; i < 3; i++) startAndClose(s, ctx(T0 + i * MIN, rails), req());
-    assert.ok(beginDispatch(s, ctx(T0 + 25 * HOUR_MS, rails), req()).ok);
-  });
-
-  it("trips the loop breaker on the 9th start across versions in 24h", () => {
-    const s = tempStore();
-    const rails = {};
-    for (let i = 0; i < 8; i++) startAndClose(s, ctx(T0 + i * MIN, rails), req("Acme/x#1", `v${i}`), "done");
-    const r = beginDispatch(s, ctx(T0 + 9 * MIN, rails), req("Acme/x#1", "v9"));
-    assert.ok(!r.ok && r.reason.includes("across versions"));
-    assert.equal(s.item("Acme/x#1")?.paused, true);
+    for (let i = 0; i < 12; i++) startAndClose(s, ctx(T0 + i * MIN, rails), req());
+    assert.ok(beginDispatch(s, ctx(T0 + 13 * MIN, rails), req()).ok);
+    for (let i = 0; i < 12; i++) startAndClose(s, ctx(T0 + i * MIN, rails), req("Acme/y#2", `v${i}`), "done");
+    assert.ok(beginDispatch(s, ctx(T0 + 13 * MIN, rails), req("Acme/y#2", "v99")).ok);
+    assert.equal(s.item("Acme/x#1")?.paused ?? false, false);
+    assert.equal(s.item("Acme/y#2")?.paused ?? false, false);
   });
 
   it("defers at the open cap and announces it once per tick", () => {
@@ -135,7 +118,7 @@ describe("beginDispatch", () => {
     assert.ok(beginDispatch(t, ctx(T0, rails), req("Acme/y#9", "v1", "unblock")).ok);
   });
 
-  it("still dedups, pauses, and loop-breaks sessionless dispatches", () => {
+  it("still dedups and pauses sessionless dispatches", () => {
     const s = tempStore();
     const r = req("Acme/a#1", "v1", "cleanup");
     assert.ok(beginDispatch(s, ctx(), r).ok);

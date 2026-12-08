@@ -515,20 +515,6 @@ describe("review dispatch: monitor and recovery", () => {
     assert.equal(w.effects.filter((e) => e.startsWith("create-worktree")).length, 1);
   });
 
-  it("trips the loop breaker across restarts of the same head and pauses the item", async () => {
-    const { w, s } = setup();
-    const c = cfg({ loopSameVersion: 2, maxAttempts: 5 });
-    await runTick(w, s, { live: true, config: c });
-    for (let i = 0; i < 2; i++) {
-      w.terminals[RWT] = [];
-      w.clock += 15 * MIN;
-      await runTick(w, s, { live: true, config: c });
-    }
-    assert.match(s.item(KEY)?.pausedReason ?? "", /^loop breaker: 2 starts for this version in 24h \(limit 2\)/);
-    assert.equal(w.effects.filter((e) => e.startsWith("launch")).length, 2);
-    assert.ok(types(s).includes("rail-tripped"));
-  });
-
   it("goes stale when the lease runs out with no activity", async () => {
     const { w, s } = await launched();
     w.clock += 46 * MIN;

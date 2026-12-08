@@ -523,8 +523,8 @@ describe("agent dispatch: live", () => {
     assert.equal(recover(s, w.clock, 1), `recovered dispatch #1 (${KEY} ci, was abandoned); the next tick retries it\nresumed ${KEY}`);
     assert.match(events(s).join("\n"), /recovered #1: recovered by hand \(prflow recover\): was abandoned after 1 attempt\(s\); the next tick retries it/);
     w.clock += 15 * MIN;
-    await runTick(w, s, { live: true, rails: { maxAttempts: 1, loopSameVersion: 1 } });
-    // Fresh attempt 1; the loop breaker count restarted at the recover.
+    await runTick(w, s, { live: true, rails: { maxAttempts: 1 } });
+    // Fresh attempt 1 after the recover.
     assert.deepEqual(w.effects, [`launch ${WT}`, `launch ${WT}`]);
     assert.equal(s.dispatch(1)?.state, "launched");
     assert.equal(s.dispatch(1)?.attempts, 1);
