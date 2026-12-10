@@ -48,8 +48,10 @@ describe("brief templates", () => {
     assert.match(b, /Never do a row's work yourself instead of dispatching it, and never skip rows to save time or cost\./);
     assert.match(b, /never `skip`: use at least `standard`/);
     assert.match(b, /this is a failure: do not fill the gap yourself/);
-    assert.match(b, /publishes only a `COMMENT`, never an approval or a request for changes/);
+    assert.match(b, /posts nothing, because a review with a missing row is never published/);
     assert.match(b, /start the reply with `REVIEW INCOMPLETE:`/);
+    assert.match(b, /build or edit the marker/);
+    assert.match(b, /refuses an incomplete packet/);
   });
 
   it("hands code work to /pr without restating PR rules", () => {

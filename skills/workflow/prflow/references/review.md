@@ -18,14 +18,17 @@ on while the "Bryce PR review watch" Orca automation still launches reviewers.
 
 ## Full review
 
-The review brief (`templates/briefs/review.md`, v7) makes every reviewer a full
+The review brief (`templates/briefs/review.md`, v8) makes every reviewer a full
 `review-code` coordinator: it dispatches each row the chosen depth requires,
 the candidate verifier, and the advisory validator as separate foreground
 `Agent` children, never `skip` depth, and at least `standard` unless a later
 head's delta over its own earlier complete review is trivial. The reviewer must
 not do a row's work itself. If a row or the verifier still cannot run after one
-corrected retry, the `pr` skill's packet is `incomplete`: it publishes only a
-`COMMENT`, and the reviewer's reply starts `REVIEW INCOMPLETE:`.
+corrected retry, the `pr` skill's packet is `incomplete`: nothing is posted
+(`pr review post` refuses it), and the reviewer's reply starts `REVIEW INCOMPLETE:`.
+The dispatch then follows the normal ladder (nudge, stale, fresh session,
+`maxAttempts` abandons and pauses the item), so a review that cannot finish
+stops loudly instead of leaving a partial `COMMENT` on the PR.
 
 ## Posting
 
@@ -46,9 +49,8 @@ nothing: the dispatch follows the normal ladder. A later push starts a new
 round as usual.
 
 Event policy (set by the `pr` skill, not by prflow): `APPROVE` for a complete clean packet,
-`REQUEST_CHANGES` for a complete changes-required packet, `COMMENT` for comment mode, an incomplete packet,
-or anything else. Required CI never changes the event, and incomplete coverage never approves or requests
-changes. So a live reviewer session can approve or request changes on its own.
+`REQUEST_CHANGES` for a complete changes-required packet, `COMMENT` for comment mode or anything else complete. An incomplete packet is not
+posted. Required CI never changes the event. So a live reviewer session can approve or request changes on its own.
 
 The reviewer's only GitHub write is that review and its temporary `eyes` reaction. It makes no Orca write:
 tick sets the board column from the review GitHub shows. prflow's own `gh` calls stay on the read-only

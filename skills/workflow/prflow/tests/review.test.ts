@@ -90,7 +90,7 @@ describe("review dispatch: dry run", () => {
   it("is the default and announces the exact target and brief once, creating nothing", async () => {
     const { w, s } = setup();
     const out = (await runTick(w, s, { omitFlag: true })).stdout;
-    assert.match(out, new RegExp(`dry-run Acme/x#5 review-requested: would create top-level Orca worktree prflow-review-${SLUG} on branch prflow-review/${SLUG} \\(orca-ide worktree create --repo id:rid1 --name prflow-review-${SLUG} --branch prflow-review/${SLUG} --pr 5 --no-parent --setup run --json, without the caller's Orca identity\\) for Acme/x, name it feature, then fetch origin pull/5/head, reset --hard ${HEAD}, verify HEAD, and launch a fresh Pi reviewer there; set status reviewing, comment reviewing ${H8}; brief review v7:\\n# Review Acme/x#5 at ${H8}`));
+    assert.match(out, new RegExp(`dry-run Acme/x#5 review-requested: would create top-level Orca worktree prflow-review-${SLUG} on branch prflow-review/${SLUG} \\(orca-ide worktree create --repo id:rid1 --name prflow-review-${SLUG} --branch prflow-review/${SLUG} --pr 5 --no-parent --setup run --json, without the caller's Orca identity\\) for Acme/x, name it feature, then fetch origin pull/5/head, reset --hard ${HEAD}, verify HEAD, and launch a fresh Pi reviewer there; set status reviewing, comment reviewing ${H8}; brief review v8:\\n# Review Acme/x#5 at ${H8}`));
     assert.match(out, /Run `\/pr review https:\/\/github\.com\/Acme\/widgets\/pull\/1` as `octocat`, with no mode argument/);
     assert.doesNotMatch(out, /report`|draft/i);
     assert.match(out, /No Orca writes are allowed/);
@@ -151,7 +151,7 @@ describe("review dispatch: live", () => {
       },
     };
     const out = (await runTick(w, s, { live: true, deps })).stdout;
-    assert.match(seen[0] ?? "", /^planned dispatched #1: brief review v7: create top-level Orca worktree prflow-review-x-5 .*; set status reviewing, comment reviewing c0ffee11$/);
+    assert.match(seen[0] ?? "", /^planned dispatched #1: brief review v8: create top-level Orca worktree prflow-review-x-5 .*; set status reviewing, comment reviewing c0ffee11$/);
     // The new worktree shows reviewing in the same tick, not Orca's default column until the next one.
     assert.deepEqual(w.effects, [`create-worktree ${SLUG}`, `link ${RPATH} 5`, `name ${RPATH} feature`, `review-fetch ${RPATH} 5`, `review-reset ${RPATH} ${HEAD}`, `launch ${RWT}`, `status ${RPATH} reviewing reviewing ${H8} `]);
     const d = s.dispatch(1);
