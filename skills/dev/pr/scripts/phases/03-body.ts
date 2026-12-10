@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -41,10 +42,27 @@ export async function attach(pr: Snapshot, runId: string, args: string[], runner
   const revalidated = await attachmentPreflight(pr, safeAssets, runner);
   if (revalidated) return handoff(safeAssets, revalidated);
   if (!GITHUB_WRITE_ALLOWLIST.has("attach")) return blocked("write allowlist", "attach is not allowlisted", "authorized attachment mutation");
+  const before = await readCurrentBody(pr, runner);
+  const input = await readFile(bodyPath, "utf8");
   const editArgs = ["pr", "edit", String(pr.number), "--repo", pr.repo, "--body-file", bodyPath, ...safeAssets.flatMap((asset) => ["--attach", asset])];
   const result = await runner("gh", editArgs, process.env, await targetRoot(runner));
   if (!result.ok && /projectCards/i.test(`${result.stderr}\n${result.stdout}`)) return recoverProjectCards(pr, bodyPath, safeAssets, runner);
-  return verifyAttachmentAttempt(pr, safeAssets, result, runner);
+  const verified = await verifyAttachmentAttempt(pr, safeAssets, result, runner);
+  if (before === input && attachmentTransformation(input, verified.body, safeAssets)) {
+    updatePrStore(statePath(pr), identityOf(pr), (store) => {
+      const run = store.runs[runId];
+      if (run?.bodyOverride?.hash === bodyHash(before)) run.bodyOverride = { hash: bodyHash(verified.body) };
+    });
+  }
+  return verified;
+}
+
+function attachmentTransformation(before: string, after: string, assets: string[]): boolean {
+  if (!assets.length) return before === after;
+  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const parts = before.split(new RegExp(`(${assets.map(escape).join("|")})`, "g"));
+  const pattern = parts.map((part) => assets.includes(part) ? "https://github\\.com/user-attachments/assets/[A-Za-z0-9-]+" : escape(part)).join("");
+  return new RegExp(`^${pattern}$`).test(after);
 }
 async function recoverProjectCards(pr: Snapshot, bodyPath: string, assets: string[], runner: CommandRunner): Promise<unknown> {
   try { await editBodyThroughRest(pr, bodyPath, runner); }
@@ -86,7 +104,7 @@ async function readCurrentBody(pr: Snapshot, runner: CommandRunner): Promise<str
   if (typeof reread.body !== "string") return blocked("body verification", "re-read returned no body", "a readable PR body");
   return reread.body;
 }
-async function verifyAttachmentAttempt(pr: Snapshot, assets: string[], result: { ok: boolean; stdout: string; stderr: string }, runner: CommandRunner): Promise<unknown> {
+async function verifyAttachmentAttempt(pr: Snapshot, assets: string[], result: { ok: boolean; stdout: string; stderr: string }, runner: CommandRunner): Promise<{ attached: string[]; body: string }> {
   const reread = await readCurrentBody(pr, runner);
   const remaining = assets.filter((asset) => reread.includes(asset));
   if (!result.ok) return blocked("native attachment partial result", `exit failure; remaining local paths: ${remaining.join(", ") || "none"}; ${result.stderr || result.stdout}`, "inspect uploaded attachment state; do not retry blindly");
@@ -160,9 +178,39 @@ function isGhVersionSupported(output: string): boolean {
   return Number(match[1]) > 2 || (Number(match[1]) === 2 && Number(match[2]) >= 99);
 }
 
-export async function bodyCommand({ args, pr, runner }: MutationContext): Promise<unknown> {
+const bodyHash = (body: string): string => createHash("sha256").update(body).digest("hex");
+
+// Only carry an override across an append to the Evidence section, not a rewrite.
+function evidenceAppend(before: string, after: string): boolean {
+  if (before === after) return true;
+  const heading = /^## Evidence[ \t]*\r?$/m.exec(before);
+  if (!heading) {
+    if (!after.startsWith(before)) return false;
+    const added = after.slice(before.length);
+    const section = added.match(before.endsWith("\n") ? /^\r?\n## Evidence[ \t]*\r?\n/ : /^\r?\n\r?\n## Evidence[ \t]*\r?\n/);
+    return Boolean(section && !/^## /m.test(added.slice(section[0].length)));
+  }
+  const start = heading.index + heading[0].length;
+  const next = /^## /m.exec(before.slice(start));
+  const end = next ? start + next.index : before.length;
+  const prefix = before.slice(0, end); const suffix = before.slice(end);
+  if (!after.startsWith(prefix) || !after.endsWith(suffix) || after.length <= before.length) return false;
+  const inserted = after.slice(end, after.length - suffix.length);
+  return !/^## /m.test(inserted) && (prefix.endsWith("\n") || inserted.startsWith("\n")) && (!suffix || inserted.endsWith("\n"));
+}
+
+export async function bodyCommand({ args, pr, runner, runId }: MutationContext): Promise<unknown> {
   const file = option(args, "--file"); if (!file) return blocked("body arguments", "--file is required", "PR body file");
-  const result = await updateBody(pr, file, boolean(args, "--preserve-evidence"), runner);
-  updatePrStore(statePath(pr), identityOf(pr), (store) => { if (!store.describedHeads.includes(pr.headRefOid)) store.describedHeads.push(pr.headRefOid); });
+  const preserve = boolean(args, "--preserve-evidence");
+  const before = runId && preserve ? await readCurrentBody(pr, runner) : undefined;
+  const result = await updateBody(pr, file, preserve, runner);
+  updatePrStore(statePath(pr), identityOf(pr), (store) => {
+    if (!store.describedHeads.includes(pr.headRefOid)) store.describedHeads.push(pr.headRefOid);
+    const run = runId && store.runs[runId];
+    if (run) {
+      const carried = before !== undefined && run.bodyOverride?.hash === bodyHash(before) && evidenceAppend(before, result.body);
+      run.bodyOverride = boolean(args, "--user-body-override") || carried ? { hash: bodyHash(result.body) } : undefined;
+    }
+  });
   return result;
 }

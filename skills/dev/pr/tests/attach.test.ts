@@ -4,6 +4,9 @@ import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { attach, checkUntracked } from "../scripts/phases/03-body.ts";
+import { createHash } from "node:crypto";
+import { startRun, changeRun, identityOf, statePath } from "../scripts/core/run.ts";
+import { readPrStore } from "../../../../lib/pr/store.ts";
 import type { Snapshot } from "../scripts/core/resolve.ts";
 import type { CommandRunner } from "../scripts/core/runner.ts";
 
@@ -62,6 +65,34 @@ test("attach uploads validated off-tree artifacts and verifies hosted body refer
   } finally { rmSync(f.root, { recursive: true, force: true }); }
 });
 
+test("attachment carries an override only across the verified asset transformation", async () => {
+  const hash = (body: string) => createHash("sha256").update(body).digest("hex");
+  for (const scenario of ["valid", "external-before", "changed-input", "external-after"] as const) {
+    const f = setup();
+    try {
+      const original = readFileSync(f.bodyPath, "utf8");
+      const run = startRun(pr, "screenshots", null, false, { now: () => Date.now(), sleep: async () => {} });
+      changeRun(pr, run.id, (current) => { current.bodyOverride = { hash: hash(original) }; });
+      if (scenario === "changed-input") writeFileSync(f.bodyPath, original + "unapproved\n");
+      let edited = false;
+      const runner: CommandRunner = async (command, args, env, cwd, timeout) => {
+        if (command === "gh" && args[0] === "pr" && args[1] === "edit") edited = true;
+        const result = await f.runner(command, args, env, cwd, timeout);
+        if (command === "gh" && args[0] === "pr" && args[1] === "view") {
+          const data = JSON.parse(result.stdout);
+          if (scenario === "external-before" && !edited) data.body += "external\n";
+          if (scenario === "external-after" && edited) data.body += "external\n";
+          return { ...result, stdout: JSON.stringify(data) };
+        }
+        return result;
+      };
+      const result = await attach(pr, run.id, ["--run", run.id, "--file", f.bodyPath, "--cap", f.cap, "--capture-skill-dir", f.root], runner) as { body: string };
+      const stored = readPrStore(statePath(pr), identityOf(pr)).runs[run.id]!.bodyOverride!.hash;
+      assert.equal(stored, scenario === "valid" ? hash(result.body) : hash(original), scenario);
+    } finally { rmSync(f.root, { recursive: true, force: true }); }
+  }
+});
+
 test("attach returns a pending handoff when a non-safety preflight gate fails", async () => {
   const f = setup();
   const runner: CommandRunner = async (command, args, env, cwd, timeout) => {
@@ -89,7 +120,7 @@ test("attach uses the body REST fallback after projectCards and confirms referen
     const result = await attach(pr, runId, ["--run", runId, "--file", f.bodyPath, "--cap", f.cap, "--capture-skill-dir", f.root], runner) as { pending: boolean; paths: string[] };
     assert.equal(result.pending, true);
     assert.deepEqual(result.paths, [f.asset]);
-    assert.equal(rereadCount, 1);
+    assert.equal(rereadCount, 2);
   } finally { rmSync(f.root, { recursive: true, force: true }); }
 });
 

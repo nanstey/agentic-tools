@@ -3,6 +3,7 @@ import { authorize, renderAuthorizationTable, type PrOwner } from "./authorize.t
 import { nextPhase } from "./lifecycle.ts";
 import { snapshot, policyHash, targetRoot } from "./resolve.ts";
 import { lifecycleFacts, localHeadUnavailable } from "./facts.ts";
+import { detectTemplate } from "./template.ts";
 import { option, positional, boolean, list, modeValue, actionValue, ownerValue } from "../cli/args.ts";
 import type { Judge } from "../../../../../lib/system-one.ts";
 import { requireRun, blocked, invoke, isRecord, type Clock, type CommandRunner } from "./runner.ts";
@@ -34,7 +35,7 @@ export async function snapshotCommand(args: string[], runner: CommandRunner): Pr
         invoke(runner, "git", ["branch", "--show-current"], { cwd: root }),
         invoke(runner, "git", ["rev-parse", "HEAD"], { cwd: root }),
       ]);
-      return { exists: false, repo, branch, head };
+      return { exists: false, repo, branch, head, template: await detectTemplate(head, runner) };
     }
   }
   const pr = await snapshotTarget(args, runner);
@@ -44,7 +45,7 @@ export async function snapshotCommand(args: string[], runner: CommandRunner): Pr
     if (!localHeadUnavailable(error)) throw error;
     policy = null;
   }
-  return { snapshot: pr, policy };
+  return { snapshot: pr, policy, template: await detectTemplate(pr.headRefOid, runner) };
 }
 export async function nextCommand(args: string[], runner: CommandRunner, rerequest: Rerequest, judge: Judge): Promise<unknown> {
   const idValue = option(args, "--run");
@@ -53,7 +54,7 @@ export async function nextCommand(args: string[], runner: CommandRunner, rereque
   const pr = await snapshotTarget(args, runner);
   const store = readPrStore(statePath(pr), identityOf(pr));
   const run = idValue ? store.runs[requireRun(idValue)] : undefined;
-  const facts = await lifecycleFacts(pr, args, runner, rerequest, judge);
+  const facts = await lifecycleFacts(pr, args, runner, rerequest, judge, idValue);
   let reviewReportComplete = false;
   if (pr.owner === "other" || pr.owner === "fork") {
     try {

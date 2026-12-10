@@ -1,11 +1,11 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execute, nextPhase, type CommandRunner, type Clock } from "../scripts/pr.ts";
 import { isPlaceholderDescription } from "../scripts/core/facts.ts";
-import { prStatePath, readPrStore } from "../../../../lib/pr/store.ts";
+import { prStatePath, readPrStore, updatePrStore } from "../../../../lib/pr/store.ts";
 import { refresh, type Snapshot } from "../scripts/core/resolve.ts";
 import { GITHUB_WRITE_ALLOWLIST, invoke } from "../scripts/core/runner.ts";
 import { numstatLines, UI_EVIDENCE_QUESTION, UI_EVIDENCE_QUESTION_VERSION, type SystemOneRecord } from "../scripts/core/ui-evidence.ts";
@@ -51,7 +51,7 @@ test("snapshot without a PR returns the current repository, branch, and head; ne
     if (command === "git" && args[0] === "rev-parse" && args[1] === "HEAD") return { ok: true, stdout: head, stderr: "" };
     return { ok: true, stdout: "", stderr: "" };
   };
-  assert.deepEqual(await execute(["snapshot"], runner), { exists: false, repo: "acme/repo", branch: "topic", head });
+  assert.deepEqual(await execute(["snapshot"], runner), { exists: false, repo: "acme/repo", branch: "topic", head, template: { status: "none" } });
   assert.deepEqual(await execute(["next"], runner), { phase: 1, name: "Create", reason: "no PR exists"});
 });
 test("refresh resolves from the snapshot URL, not the current branch", async () => {
@@ -65,6 +65,102 @@ test("snapshot returns complete normalized PR metadata", async () => {
   const { runner } = fixture();
   const result = await execute(["snapshot", "7"], runner) as { snapshot: { owner: string; headRefOid: string; stack: unknown } };
   assert.equal(result.snapshot.owner, "own"); assert.equal(result.snapshot.headRefOid, head); assert.equal(result.snapshot.stack, null);
+});
+test("snapshot and lifecycle use the head template", async () => {
+  const { runner: baseRunner } = fixture();
+  const content = "## Context\nDescribe it\n";
+  const runner: CommandRunner = async (command, args, env, cwd) => {
+    if (command === "git" && args[0] === "ls-tree" && args.includes("--")) return { ok: true, stdout: `100644 blob ${base}\t.github/pull_request_template.md\0`, stderr: "" };
+    if (command === "git" && args[0] === "cat-file") return { ok: true, stdout: args[1] === "-s" ? String(Buffer.byteLength(content)) : content, stderr: "" };
+    const result = await baseRunner(command, args, env, cwd);
+    if (command === "gh" && args[0] === "pr" && args[1] === "view" && !args.includes("number,url")) {
+      const detail = JSON.parse(result.stdout) as Record<string, unknown>;
+      detail.body = "## Context\nImplemented";
+      return { ...result, stdout: JSON.stringify(detail) };
+    }
+    return result;
+  };
+  const result = await execute(["snapshot", "7"], runner) as { template: unknown };
+  assert.deepEqual(result.template, { status: "found", selected: { path: ".github/pull_request_template.md", content }, alternatives: [] });
+  assert.deepEqual(await execute(["next", "7"], runner), { needs_judgment: "description-staleness" });
+});
+test("lifecycle accepts retained optional template headings after description", async () => {
+  const { runner: baseRunner } = fixture();
+  const content = "## Context\nDescribe it\n## Optional notes\nIf applicable\n";
+  let body = "## Context\nImplemented";
+  const runner: CommandRunner = async (command, args, env, cwd) => {
+    if (command === "git" && args[0] === "ls-tree" && args.includes("--")) return { ok: true, stdout: `100644 blob ${base}\t.github/pull_request_template.md\0`, stderr: "" };
+    if (command === "git" && args[0] === "cat-file") return { ok: true, stdout: args[1] === "-s" ? String(Buffer.byteLength(content)) : content, stderr: "" };
+    const result = await baseRunner(command, args, env, cwd);
+    if (command === "gh" && args[0] === "pr" && args[1] === "view" && !args.includes("number,url")) {
+      const detail = JSON.parse(result.stdout) as Record<string, unknown>; detail.body = body;
+      return { ...result, stdout: JSON.stringify(detail) };
+    }
+    return result;
+  };
+  const args = ["next", "7", "--judged", "description-staleness=pass", "--judged", "ui-evidence=pass", "--judged", "required-check-policy=pass"];
+  assert.equal((await execute(args, runner) as { phase: number }).phase, 3);
+  body = "## Context\nImplemented\n## Optional notes\nN/A";
+  assert.equal((await execute(args, runner) as { phase: number }).phase, 5);
+  assert.equal((await execute(args, runner) as { phase: number }).phase, 5);
+});
+test("explicit body override survives evidence appends and head changes, but not arbitrary changes", async () => {
+  const { runner: baseRunner } = fixture();
+  const template = "## Repository heading\nInstructions\n";
+  let body = "A concrete user body";
+  let currentHead = head;
+  const runner: CommandRunner = async (command, args, env, cwd) => {
+    if (command === "git" && args[0] === "ls-tree" && args.includes("--")) return { ok: true, stdout: `100644 blob ${base}\t.github/pull_request_template.md\0`, stderr: "" };
+    if (command === "git" && args[0] === "cat-file") return { ok: true, stdout: args[1] === "-s" ? String(Buffer.byteLength(template)) : template, stderr: "" };
+    if (command === "gh" && args[0] === "pr" && args[1] === "edit") { body = readFileSync(args[args.indexOf("--body-file") + 1]!, "utf8"); return { ok: true, stdout: "", stderr: "" }; }
+    if (command === "gh" && args[0] === "pr" && args[1] === "view" && args.includes("body") && !args.includes("number,url")) return { ok: true, stdout: JSON.stringify({ body }), stderr: "" };
+    const result = await baseRunner(command, args, env, cwd);
+    if (command === "gh" && args[0] === "pr" && args[1] === "view" && !args.includes("number,url")) { const detail = JSON.parse(result.stdout); detail.body = body; detail.headRefOid = currentHead; return { ...result, stdout: JSON.stringify(detail) }; }
+    return result;
+  };
+  const run = (await execute(["run", "start", "--pr", "7", "--action", "description"], runner) as { run: { id: string } }).run.id;
+  const args = ["next", "7", "--run", run, "--judged", "description-staleness=pass", "--judged", "ui-evidence=pass", "--judged", "required-check-policy=pass"];
+  assert.equal((await execute(args, runner) as { phase: number }).phase, 3);
+  const file = join(stateHome, "override-body.txt"); writeFileSync(file, body);
+  await execute(["body", "7", "--run", run, "--file", file, "--user-body-override"], runner);
+  assert.equal((await execute(args, runner) as { phase: number }).phase, 5);
+  assert.equal((await execute(args.filter((_, i) => i !== 2 && i !== 3), runner) as { phase: number }).phase, 3);
+  currentHead = "c".repeat(40);
+  assert.equal((await execute(args, runner) as { phase: number }).phase, 5);
+  writeFileSync(file, `${body}\n\n## Evidence\nhead: ${currentHead}\n`);
+  await execute(["body", "7", "--run", run, "--file", file, "--preserve-evidence"], runner);
+  assert.equal((await execute(args, runner) as { phase: number }).phase, 5);
+  writeFileSync(file, `${body}More evidence\n`);
+  await execute(["body", "7", "--run", run, "--file", file, "--preserve-evidence"], runner);
+  assert.equal((await execute(args, runner) as { phase: number }).phase, 5);
+  body = body.replace("concrete", "external change");
+  writeFileSync(file, `${body}Additional evidence\n`);
+  await execute(["body", "7", "--run", run, "--file", file, "--preserve-evidence"], runner);
+  assert.equal((await execute(args, runner) as { phase: number }).phase, 3);
+  body = body.replace("external change", "concrete");
+  writeFileSync(file, body);
+  await execute(["body", "7", "--run", run, "--file", file, "--user-body-override"], runner);
+  writeFileSync(file, body.replace("concrete", "changed"));
+  await execute(["body", "7", "--run", run, "--file", file, "--preserve-evidence"], runner);
+  assert.equal((await execute(args, runner) as { phase: number }).phase, 3);
+  body = "Modified externally";
+  assert.equal((await execute(args, runner) as { phase: number }).phase, 3);
+  const identity = { owner: "acme", repo: "repo", number: 7 };
+  updatePrStore(prStatePath(identity), identity, (store) => { store.describedHeads = store.describedHeads.filter((value) => value !== head); });
+});
+test("own fork lifecycle blocks when template blob cannot be read", async () => {
+  const { runner: baseRunner } = fixture();
+  const runner: CommandRunner = async (command, args, env, cwd) => {
+    if (command === "git" && args[0] === "ls-tree" && args.includes("--")) return { ok: true, stdout: `100644 blob ${base}\t.github/pull_request_template.md\0`, stderr: "" };
+    if (command === "git" && args[0] === "cat-file") return { ok: false, stdout: "", stderr: "missing blob" };
+    const result = await baseRunner(command, args, env, cwd);
+    if (command === "gh" && args[0] === "pr" && args[1] === "view" && !args.includes("number,url")) {
+      const detail = JSON.parse(result.stdout) as Record<string, unknown>; detail.isCrossRepository = true;
+      return { ...result, stdout: JSON.stringify(detail) };
+    }
+    return result;
+  };
+  await assert.rejects(() => execute(["next", "7"], runner), /blocked: PR template/);
 });
 test("snapshot ownership follows authorship while fork records repository location", async () => {
   for (const scenario of [
@@ -208,16 +304,17 @@ test("packet put and get default policy hashes from the validated packet head", 
   assert.equal(result.packet.policy, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
   assert.ok(calls.some((call) => call[0] === "git" && call[1] === "ls-tree" && call.includes(head)));
 });
-test("snapshot and lifecycle tolerate a PR head unavailable in the local object database", async () => {
+test("snapshot reports an unavailable local head and own lifecycle blocks", async () => {
   const { runner: baseRunner, calls } = fixture();
   const runner: CommandRunner = async (command, args, env, cwd) => {
     if (command === "git" && args[0] === "ls-tree") { calls.push([command, ...args]); return { ok: false, stdout: "", stderr: "fatal: not a tree object" }; }
     return baseRunner(command, args, env, cwd);
   };
-  const result = await execute(["snapshot", "7"], runner) as { policy: string | null };
+  const result = await execute(["snapshot", "7"], runner) as { policy: string | null; template: unknown };
   assert.equal(result.policy, null);
+  assert.deepEqual(result.template, { status: "unavailable", reason: "missing-head" });
   assert.ok(calls.some((call) => call.join(" ").includes("ls-tree -r -z")));
-  await execute(["next", "7", "--run", "fixture-run"], runner);
+  await assert.rejects(() => execute(["next", "7", "--run", "fixture-run", "--judged", "description-staleness=pass", "--judged", "ui-evidence=pass"], runner), /blocked: PR template.*fetch pull\/7\/head/);
   await assert.rejects(() => execute(["packet", "get", "7", "--base", base, "--head", head], runner), /fetch pull\/7\/head first/);
 
   for (const bad of ["HEAD:dir", "-x", head.toUpperCase()]) await assert.rejects(() => execute(["packet", "get", "7", "--base", base, "--head", bad], runner), /invalid head/);
