@@ -12,6 +12,8 @@ disable-model-invocation: false
 
 Transfer ownership of one task to a new, persistent Pi session that runs in its own Orca worktree. The new session drives the task with the `idea-to-pr` skill, from discovery to review-ready PRs. The current session creates the worktree and sends the input that starts Pi through the implicit initial terminal of Orca. Then it reports and stops work on the task. Never use `Agent` for this: a delegated child stays attached to the parent session and returns when it finishes. Follow `CLAUDE.md` / `AGENTS.md` on conflict.
 
+The user's explicit `/handoff` invocation is itself the request and authorization to proceed without asking for confirmation, including when the harness conveys it in a skill-injection message. Loading the skill alone or quoting the command is not a user request. Still obtain genuinely missing required inputs and follow all safety checks.
+
 ## Required Inputs
 
 1. The task, from the invocation or the conversation.
