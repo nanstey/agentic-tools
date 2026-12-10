@@ -281,10 +281,16 @@ test("run update refuses to reserve a sixth review round", async () => {
   await execute(["run", "update", "--pr", "7", "--run", started.run.id, "--round", "5"], runner);
   await assert.rejects(() => execute(["run", "update", "--pr", "7", "--run", started.run.id, "--round", "6"], runner), /blocked: round limit/);
 });
-test("phase-3 placeholder detection requires Summary, Changes, and Testing sections", () => {
+test("phase-3 placeholder detection accepts filled descriptions in any template", () => {
   assert.equal(isPlaceholderDescription("Feature", "## Summary\nDone\n## Changes\nUpdated\n## Testing\nPassed"), false);
-  assert.equal(isPlaceholderDescription("Feature", "## Summary\nDone\n## Changes\nUpdated"), true);
-  assert.equal(isPlaceholderDescription("TODO: Feature", "## Summary\n## Changes\n## Testing"), true);
+  assert.equal(isPlaceholderDescription("Feature", "## ELI5\nExplained\n## Why\nReason\n## What\nUpdated\n## Details\nDetails\n## Evals\nPassed"), false);
+  assert.equal(isPlaceholderDescription("Feature", ""), true);
+  assert.equal(isPlaceholderDescription("Feature", "## ELI5\n<!-- Explain -->\n## Why\n<!-- Reason -->\n## What\n## Details\n## Evals"), true);
+  assert.equal(isPlaceholderDescription("Feature", "## Summary\n## Changes\n## Testing"), true);
+  assert.equal(isPlaceholderDescription("Feature", "## Checklist\n- [ ]"), true);
+  for (const title of ["", "Title", "Placeholder feature", "TODO: Feature"]) {
+    assert.equal(isPlaceholderDescription(title, "## Summary\nDone"), true);
+  }
 });
 test("nextPhase selects phase 0 through 10 deterministically and reports judgment", () => {
   const facts = { resolved: true, exists: true, unpushed: false, dirtyValidated: false, placeholder: false, staleDescription: false, uiChangedNoScreenshots: false, behind: false, conflicting: false, stackOutOfOrder: false, checksObserved: true, requiredCheckFailedOrMissing: false, packetComplete: true, unresolvedThreads: 0, addressedReviewers: false, claimsUnverified: false, isDraft: false };
