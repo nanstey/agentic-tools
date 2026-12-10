@@ -76,6 +76,7 @@ install_main() {
     "pi|$PI_AGENT_DIR|pi|skills:$PI_AGENT_DIR/skills;config:$PI_AGENT_DIR::$REPO_ROOT/harness/pi;config:$PI_AGENT_DIR/extensions::$REPO_ROOT/harness/pi/extensions;config:$PI_AGENT_DIR/bin::$REPO_ROOT/harness/pi/bin;config:$PI_AGENT_DIR/prompts::$REPO_ROOT/harness/pi/prompts;config:$PI_AGENT_DIR/extensions/pi-extensions-i18n::$REPO_ROOT/harness/pi/extensions/pi-extensions-i18n;config:$PI_AGENT_DIR/intercom::$REPO_ROOT/harness/pi/extensions/pi-intercom;hoist:$PI_AGENT_DIR/npm::$REPO_ROOT/harness/pi/settings.json;remove-retired-delegation:$PI_AGENT_DIR;remove-retired-lite-subagents:$PI_AGENT_DIR;vendor-git:$PI_AGENT_DIR/vendor::$REPO_ROOT/harness/pi/vendor;patch-tintinweb-subagents-strict-dispatch:$PI_AGENT_DIR/npm/node_modules/@tintinweb/pi-subagents;patch-tintinweb-subagents-project-settings:$PI_AGENT_DIR/npm/node_modules/@tintinweb/pi-subagents;patch-tintinweb-subagents-foreground-only:$PI_AGENT_DIR/npm/node_modules/@tintinweb/pi-subagents;patch-tintinweb-subagents-foreground-handoff:$PI_AGENT_DIR/npm/node_modules/@tintinweb/pi-subagents;pi-agents:$PI_AGENT_DIR/agents;patch-diff-sdk:$PI_AGENT_DIR/npm/node_modules/@heyhuynhgiabuu/pi-diff;patch-fallback:$PI_AGENT_DIR/npm/node_modules/pi-fallback-models/src/extension.ts;patch-jev-client:$PI_AGENT_DIR/npm/node_modules/pi-jev;patch-jev-prompt-guard:$PI_AGENT_DIR/npm/node_modules/pi-jev;patch-jev-conservative-thinking:$PI_AGENT_DIR/npm/node_modules/pi-jev;patch-jev-self-improve-thinking:$PI_AGENT_DIR/npm/node_modules/pi-jev;patch-intercom-wake-idle:$PI_AGENT_DIR/npm/node_modules/pi-intercom"
     "omp|$HOME/.omp/agent|omp|skills:$HOME/.omp/agent/skills;skills:$HOME/.omp/profiles/*/agent/skills;prune-dangling:$HOME/.omp/agent/agents;prune-dangling:$HOME/.omp/profiles/*/agent/agents;config:$HOME/.omp/agent::$REPO_ROOT/harness/omp;config:$PI_AGENT_DIR/intercom::$REPO_ROOT/harness/pi/extensions/pi-intercom;omp-plugin-manifest:$REPO_ROOT/harness/omp/plugins/pi-intercom.txt;omp-plugin-manifest:$REPO_ROOT/harness/omp/plugins/pi-jev.txt;omp-status-line:$REPO_ROOT/harness/omp/status-line/apply.sh"
     "codex|$HOME/.codex|codex|skills:$HOME/.codex/skills"
+    "orca|$HOME/.config/orca|orca|orca-plugins:$REPO_ROOT/harness/orca/plugins.txt"
   )
 
   source "$(dirname "${BASH_SOURCE[0]}")/modules/artifacts.sh"
@@ -84,6 +85,7 @@ install_main() {
   source "$(dirname "${BASH_SOURCE[0]}")/modules/durable.sh"
   source "$(dirname "${BASH_SOURCE[0]}")/modules/patches.sh"
   source "$(dirname "${BASH_SOURCE[0]}")/modules/omp.sh"
+  source "$(dirname "${BASH_SOURCE[0]}")/modules/orca.sh"
   source "$(dirname "${BASH_SOURCE[0]}")/modules/tools.sh"
 
   # Managed profiles are copied only after the strict candidate patch succeeds.
@@ -208,6 +210,9 @@ install_main() {
       # OMP plugin manifests are repository metadata, not copied runtime config.
       if [ "$type" = "omp-plugin-manifest" ]; then
         install_omp_plugin_manifest "$pattern"; continue
+      fi
+      if [ "$type" = "orca-plugins" ]; then
+        install_orca_plugin_manifest "$pattern" || PATCH_FAILED=1; continue
       fi
       if [ "$type" = "prune-dangling" ]; then
         prune_dangling_artifacts "$pattern"; continue
