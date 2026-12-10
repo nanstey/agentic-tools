@@ -40,6 +40,13 @@ and runtime behavior.
 </details>
 
 <details>
+<summary><code>harness/orca/</code> (Orca plugins)</summary>
+
+`install.sh` installs the plugins listed in `harness/orca/plugins.txt` with `orca plugin install`, approving only the access level you list. See [`harness/orca/README.md`](harness/orca/README.md) for the manifest format and behavior.
+
+</details>
+
+<details>
 <summary><code>harness/omp/</code> (OMP)</summary>
 
 `install.sh` links skills into `~/.omp/agent`, copies portable OMP config, applies the status-line settings, and installs OMP packages. The agent profiles are Pi-only. See [`harness/omp/README.md`](harness/omp/README.md) for the managed-file table and behavior.

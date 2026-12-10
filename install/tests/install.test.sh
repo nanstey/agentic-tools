@@ -142,7 +142,7 @@ run imports 0 bash -euc '
   trap ":" RETURN
   before="$(trap -p RETURN)"
   source "$1/install/main.sh"
-  for module in artifacts config pi durable patches omp tools; do source "$1/install/modules/$module.sh"; done
+  for module in artifacts config pi durable patches omp orca tools; do source "$1/install/modules/$module.sh"; done
   [ "$(umask)" = 0022 ] && [ "$(trap -p RETURN)" = "$before" ]
   declare -F apply_package_patch >/dev/null
   declare -F install_vendor_git >/dev/null
@@ -285,6 +285,26 @@ run failedshim 9 env PATH="$SB/capabilities:$PATH" OMP_FAIL=1 bash -euc '
 ' test "$FIXTURE"
 [ -z "$(find "$TMPDIR" -mindepth 1 -print)" ] || fail 'failed shim cleanup'
 echo 'ok: deferred patch/vendor failures, immediate OMP errexit and bun/npx/missing-runtime paths'
+
+# Orca plugins: approve only matching access; skip installed; flag differing access.
+printf '%s\n' '#!/usr/bin/env bash' \
+  'echo "orca $*" >>"$TEST_LOG"' \
+  'case "$2" in' \
+  '  list) echo "{\"result\":{\"plugins\":[{\"pluginKey\":\"p.have\"}]}}" ;;' \
+  '  install) case "$*" in' \
+  '    *--approve*) exit 0 ;;' \
+  '    *) echo "{\"error\":{\"data\":{\"approvalFingerprint\":\"ap1-x\",\"grants\":{\"execution\":\"${OFFER:-sandboxed-ui}\",\"capabilities\":[]}}}}"; exit 3 ;; esac ;;' \
+  'esac' >"$SB/capabilities/orca"
+chmod +x "$SB/capabilities/orca"
+printf '# c\np.have sandboxed-ui\np.new sandboxed-ui # trailing\n' >"$SB/plugins.txt"
+: >"$TEST_LOG"
+run orcaok 0 env PATH="$SB/capabilities:$PATH" REPO_ROOT="$FIXTURE" bash -euc 'source "$1/install/modules/orca.sh"; install_orca_plugin_manifest "$2"' test "$FIXTURE" "$SB/plugins.txt"
+has orcaok '(2 current, 0 failed)'
+grep -qF 'orca plugin install p.new --json --approve ap1-x' "$TEST_LOG" || fail 'matching access not approved'
+! grep -qF 'install p.have' "$TEST_LOG" || fail 'installed plugin reinstalled'
+run orcabad 1 env OFFER=host PATH="$SB/capabilities:$PATH" REPO_ROOT="$FIXTURE" bash -euc 'source "$1/install/modules/orca.sh"; install_orca_plugin_manifest "$2"' test "$FIXTURE" "$SB/plugins.txt"
+grep -qF 'needs review' "$SB/orcabad.err" || fail 'differing access accepted'
+echo 'ok: orca plugins approve matching access only and skip installed plugins'
 
 run provisioning 0 bash -euc '
   source "$1/install/modules/pi.sh"

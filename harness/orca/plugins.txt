@@ -1,0 +1,9 @@
+# Orca plugins installed by install.sh with `orca plugin install` (or `update` once installed).
+# One per line: <source> <execution level> [capability ...]
+#   source     catalog id (publisher.id), owner/repo[@ref], Git URL, or a ./path to a
+#              plugin folder in this repository (copied, then re-copied on every run)
+#   execution  access the plugin may be granted, as shown by Orca's approval prompt
+#   The installer approves a plugin only when Orca's offered execution level and
+#   capabilities equal this line; any other access is left for you to review.
+stablyai.orca-excalidraw sandboxed-ui
+stablyai.orca-spreadsheet sandboxed-ui
