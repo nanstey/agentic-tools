@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -160,9 +161,13 @@ function isGhVersionSupported(output: string): boolean {
   return Number(match[1]) > 2 || (Number(match[1]) === 2 && Number(match[2]) >= 99);
 }
 
-export async function bodyCommand({ args, pr, runner }: MutationContext): Promise<unknown> {
+export async function bodyCommand({ args, pr, runner, runId }: MutationContext): Promise<unknown> {
   const file = option(args, "--file"); if (!file) return blocked("body arguments", "--file is required", "PR body file");
   const result = await updateBody(pr, file, boolean(args, "--preserve-evidence"), runner);
-  updatePrStore(statePath(pr), identityOf(pr), (store) => { if (!store.describedHeads.includes(pr.headRefOid)) store.describedHeads.push(pr.headRefOid); });
+  updatePrStore(statePath(pr), identityOf(pr), (store) => {
+    if (!store.describedHeads.includes(pr.headRefOid)) store.describedHeads.push(pr.headRefOid);
+    const run = runId && store.runs[runId];
+    if (run) run.bodyOverride = boolean(args, "--user-body-override") ? { head: pr.headRefOid, hash: createHash("sha256").update(result.body).digest("hex") } : undefined;
+  });
   return result;
 }

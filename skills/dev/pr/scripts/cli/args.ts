@@ -3,7 +3,7 @@ import { blocked } from "../core/runner.ts";
 export function option(args: string[], name: string): string | undefined { return parseArguments(args).flags.get(name)?.[0]; }
 export function firstTarget(args: string[]): string | undefined { return parseArguments(args).positionals[0]; }
 const parsedArguments = new WeakMap<string[], { positionals: string[]; flags: Map<string, string[]> }>();
-const BOOLEAN_FLAGS = new Set(["--force", "--dry-run", "--preserve-evidence", "--no-required-checks", "--force-with-lease", "--drafted-for-changes"]);
+const BOOLEAN_FLAGS = new Set(["--force", "--dry-run", "--preserve-evidence", "--user-body-override", "--no-required-checks", "--force-with-lease", "--drafted-for-changes"]);
 const MULTI_FLAGS = new Set(["--required", "--finding", "--coverage", "--judged"]);
 function parseFlag(args: string[], index: number, flags: Map<string, string[]>): number {
   const token = args[index]!; const values = flags.get(token) ?? []; flags.set(token, values);
