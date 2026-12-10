@@ -116,7 +116,7 @@ for (const row of rows) {
       assert.equal(ok.stdout.trim().split("\n").length, 1);
       assert.equal(typeof JSON.parse(ok.stdout), "object");
       if (row.name === "body") assert.deepEqual(readPrStore(prStatePath({ owner: "acme", repo: "repo", number: 7 }), { owner: "acme", repo: "repo", number: 7 }).describedHeads, [head]);
-      if (row.name === "review post") assert.deepEqual(postedReview, { commit_id: head, event: "COMMENT", body: "Updated body\n", comments: [] });
+      if (row.name === "review post") assert.deepEqual(postedReview, { commit_id: head, event: "COMMENT", body: `Updated body\n\n${(postedReview as { body: string }).body.match(/<!-- pr-review: v2 .* -->/)![0]}\n`, comments: [] });
       if (row.name === "docs-only recorded") assert.deepEqual(readPrStore(prStatePath({ owner: "acme", repo: "repo", number: 7 }), { owner: "acme", repo: "repo", number: 7 }).docsOnlyResults, { [`${base}..${head}`]: false });
 
       const blocked = await dispatchCli(replace(row.blocked), row.name === "checks inventory" ? runner({ apiFailure: true }) : okRunner);

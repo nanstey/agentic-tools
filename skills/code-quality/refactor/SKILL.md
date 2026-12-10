@@ -34,7 +34,7 @@ A slash invocation or explicit request to review and fix authorizes justified fi
    | `principles` | [Principles](references/principles.md): all 17 in rank order, evidence, bounded precedence, exceptions, and its unranked quality summary. |
    | `smells` | [Smells](references/smells.md): applicable families, catalog evidence, severity, intentional non-findings, and suitable techniques. |
 
-   Load a principle card, smell detail, or technique detail only when its index/shortlist makes it relevant; never load every card or treat techniques as compulsory transformations. Reuse evidence and stable IDs under [finding reuse](REFERENCE.md#finding-reuse): do not repeat DRY/SRP scans or count one root cause twice; keep independent issues separate. Run `complexity` with `--full` on the resolved scope paths (never a bare whole-repo invocation) for the `simplify`, `smells`, and bare routes. Use its CCN/NLOC/parameter numbers as evidence for long-method, large-function, and long-parameter-list findings and to rank candidates. Numbers alone never make a finding, and an unavailable tool is a recorded verification limit. Record route-required coverage, reviewed units, exclusions, and gaps. Unexamined files, categories, or checks mean incomplete coverage—never claim exhaustive completion.
+   Load a principle card, smell detail, or technique detail only when its index/shortlist makes it relevant; never load every card or treat techniques as compulsory transformations. Reuse evidence and stable IDs under [finding reuse](REFERENCE.md#finding-reuse): do not repeat DRY/SRP scans or count one root cause twice; keep independent issues separate. Run `complexity` with `--full` on the resolved scope paths (never a bare whole-repo invocation) for the `simplify`, `smells`, and bare routes. Use its CCN/NLOC/parameter numbers as evidence for long-method, large-function, and long-parameter-list findings and to rank candidates. Numbers alone never make a finding, and an unavailable tool is a recorded verification limit. Record route-required coverage, reviewed units, exclusions, and gaps. Unexamined files, categories, or checks mean incomplete coverage—never claim exhaustive completion. On a bare review of a caller-supplied diff or changed-file scope, work in this order so the review finishes (a selected goal runs only its own steps, then reports its own ledger rows): run `complexity` first and judge each flagged function; do DRY/SRP; then record all 17 principle outcomes from `principles/index.json` and all 5 smell families from `smells/index.json`, loading a card or detail file only when a candidate needs it. A principle or family with no evidence is `pass` or `not applicable` with a one-line reason, not a gap. A budget shortfall is a gap, and the output must say `incomplete` with the exact unfinished item.
 4. **Make findings actionable, then apply or report.** Load [technique selection](references/smells.md#select-techniques) only for smell remedies and [planning](references/smells.md#plan) only to aggregate actionable work; neither is a public command or approval gate. Preserve IDs, evidence, constraints, remedies, confidence, risks, validation, and unresolved findings. In fix mode, make supported behavior-preserving reversible changes; in report mode, propose only. Artifacts require caller permission.
    Baseline and run permitted focused checks; record pre-existing failures. Revert only your own failing changes, preserve user edits/tests, invalidate affected evidence and recheck it, and state verification limits.
 
@@ -48,5 +48,18 @@ A slash invocation or explicit request to review and fix authorizes justified fi
 - Keep `scope`, `prep`, `pr`, `risk-review`, and workflow tools external shared utilities; do not absorb their responsibilities.
 
 ## Output Style
+
+End every run with a `Coverage ledger` block, in this form, so a caller can check completion without reading prose:
+
+```text
+Coverage ledger: complete|incomplete
+complexity: measured <paths>|not run <reason>
+simplify: done|gap <item>
+extract (DRY, SRP): done|gap <item>
+principles: <n>/17 assessed
+smells: <n>/5 families assessed
+```
+
+`complete` requires measured complexity, `done` for both procedures, `17/17`, and `5/5` (or the selected goal's rows only). "No findings" never implies `complete`.
 
 Lead with fixed/proposed/unresolved counts, selected goal or exhaustive default, mode and authority, resolved scope/exclusions, and coverage completed versus remaining. The root summary comes first; internal-method formats follow as subsections or folded content. Distinguish applied fixes from proposals and justified non-findings/exceptions. Include relevant test/baseline results, pre-existing failures, verification limits, risks, and any requested artifact path. A partial review is incomplete, not exhaustive.
