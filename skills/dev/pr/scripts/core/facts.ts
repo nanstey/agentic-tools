@@ -25,7 +25,7 @@ async function localCommitFacts(pr: Snapshot, runner: CommandRunner): Promise<{ 
   return { unpushed: Number(upstream.stdout.trim()) > 0, dirty: Boolean(localStatus.stdout.trim()) };
 }
 export function isPlaceholderDescription(title: string, body: string): boolean {
-  const content = body.replace(/<!--[\s\S]*?-->/g, "").replace(/^\s*#{1,6}\s+.*$/gm, "").replace(/^\s*[-*+]\s*\[\s*\]\s*$/gm, "").trim();
+  const content = body.replace(/<!--[\s\S]*?-->/g, "").replace(/^\s*#{1,6}\s+.*$/gm, "").replace(/^[ \t]*[-*+][ \t]*\[[ \t]*\][^\n]*$/gm, "").trim();
   return !title.trim() || /^(?:title|placeholder|todo)\b/i.test(title) || !content;
 }
 export function descriptionFacts(pr: Snapshot, judged: Map<string, boolean>, described: boolean): Pick<LifecycleFacts, "placeholder" | "staleDescription" | "claimsUnverified"> {
