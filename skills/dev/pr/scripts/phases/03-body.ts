@@ -42,10 +42,27 @@ export async function attach(pr: Snapshot, runId: string, args: string[], runner
   const revalidated = await attachmentPreflight(pr, safeAssets, runner);
   if (revalidated) return handoff(safeAssets, revalidated);
   if (!GITHUB_WRITE_ALLOWLIST.has("attach")) return blocked("write allowlist", "attach is not allowlisted", "authorized attachment mutation");
+  const before = await readCurrentBody(pr, runner);
+  const input = await readFile(bodyPath, "utf8");
   const editArgs = ["pr", "edit", String(pr.number), "--repo", pr.repo, "--body-file", bodyPath, ...safeAssets.flatMap((asset) => ["--attach", asset])];
   const result = await runner("gh", editArgs, process.env, await targetRoot(runner));
   if (!result.ok && /projectCards/i.test(`${result.stderr}\n${result.stdout}`)) return recoverProjectCards(pr, bodyPath, safeAssets, runner);
-  return verifyAttachmentAttempt(pr, safeAssets, result, runner);
+  const verified = await verifyAttachmentAttempt(pr, safeAssets, result, runner);
+  if (before === input && attachmentTransformation(input, verified.body, safeAssets)) {
+    updatePrStore(statePath(pr), identityOf(pr), (store) => {
+      const run = store.runs[runId];
+      if (run?.bodyOverride?.hash === bodyHash(before)) run.bodyOverride = { hash: bodyHash(verified.body) };
+    });
+  }
+  return verified;
+}
+
+function attachmentTransformation(before: string, after: string, assets: string[]): boolean {
+  if (!assets.length) return before === after;
+  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const parts = before.split(new RegExp(`(${assets.map(escape).join("|")})`, "g"));
+  const pattern = parts.map((part) => assets.includes(part) ? "https://github\\.com/user-attachments/assets/[A-Za-z0-9-]+" : escape(part)).join("");
+  return new RegExp(`^${pattern}$`).test(after);
 }
 async function recoverProjectCards(pr: Snapshot, bodyPath: string, assets: string[], runner: CommandRunner): Promise<unknown> {
   try { await editBodyThroughRest(pr, bodyPath, runner); }
@@ -87,7 +104,7 @@ async function readCurrentBody(pr: Snapshot, runner: CommandRunner): Promise<str
   if (typeof reread.body !== "string") return blocked("body verification", "re-read returned no body", "a readable PR body");
   return reread.body;
 }
-async function verifyAttachmentAttempt(pr: Snapshot, assets: string[], result: { ok: boolean; stdout: string; stderr: string }, runner: CommandRunner): Promise<unknown> {
+async function verifyAttachmentAttempt(pr: Snapshot, assets: string[], result: { ok: boolean; stdout: string; stderr: string }, runner: CommandRunner): Promise<{ attached: string[]; body: string }> {
   const reread = await readCurrentBody(pr, runner);
   const remaining = assets.filter((asset) => reread.includes(asset));
   if (!result.ok) return blocked("native attachment partial result", `exit failure; remaining local paths: ${remaining.join(", ") || "none"}; ${result.stderr || result.stdout}`, "inspect uploaded attachment state; do not retry blindly");

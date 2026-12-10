@@ -1,4 +1,5 @@
 import test, { after } from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -106,6 +107,18 @@ test("restore-ready requires and records policy proof when no checks are observe
   await restoreReady(target, run.id, ["--policy-proof", "trusted policy has no required checks", "--judged", "description-staleness=pass", "--judged", "ui-evidence=pass", "--judged", "claims-verification-evidence=pass"], runner);
   assert.equal(readPrStore(statePath(target), identityOf(target)).runs[run.id]?.policyProof, "trusted policy has no required checks");
   assert.ok(calls.some((call) => call[0] === "gh" && call[1] === "pr" && call[2] === "ready"));
+});
+
+test("restore-ready honors only the current run's matching body override", async () => {
+  const { runner: baseRunner } = fixture();
+  const target = { ...pr(), isDraft: true, body: `Custom body\n## Evidence\nhead: ${head}` } as Snapshot;
+  const run = startRun(target, "lifecycle", null, false, clock);
+  changeRun(target, run.id, (current) => { current.drafted_for_changes = true; current.bodyOverride = { hash: createHash("sha256").update(target.body).digest("hex") }; });
+  const policy = await policyHash(head, baseRunner);
+  putPrPacket(statePath(target), identityOf(target), { base, head, policy, depth: "standard", reason: "regression", verdict: "clean", findings: [], coverage: [], storedAt: new Date().toISOString() });
+  const args = ["--policy-proof", "no required checks", "--judged", "description-staleness=pass", "--judged", "ui-evidence=pass", "--judged", "claims-verification-evidence=pass"];
+  await assert.rejects(() => restoreReady({ ...target, body: target.body + "changed" }, run.id, args, baseRunner), /blocked: ready restoration/);
+  await restoreReady(target, run.id, args, baseRunner);
 });
 
 test("merge parses run and policy flags without mistaking them for a target", async () => {
