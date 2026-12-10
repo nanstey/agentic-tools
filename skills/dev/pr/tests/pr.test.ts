@@ -104,16 +104,18 @@ test("lifecycle accepts retained optional template headings after description", 
   assert.equal((await execute(args, runner) as { phase: number }).phase, 5);
   assert.equal((await execute(args, runner) as { phase: number }).phase, 5);
 });
-test("explicit body override is verified and scoped to run, head and body", async () => {
+test("explicit body override survives evidence appends and head changes, but not arbitrary changes", async () => {
   const { runner: baseRunner } = fixture();
   const template = "## Repository heading\nInstructions\n";
   let body = "A concrete user body";
+  let currentHead = head;
   const runner: CommandRunner = async (command, args, env, cwd) => {
     if (command === "git" && args[0] === "ls-tree" && args.includes("--")) return { ok: true, stdout: `100644 blob ${base}\t.github/pull_request_template.md\0`, stderr: "" };
     if (command === "git" && args[0] === "cat-file") return { ok: true, stdout: args[1] === "-s" ? String(Buffer.byteLength(template)) : template, stderr: "" };
+    if (command === "gh" && args[0] === "pr" && args[1] === "edit") { body = readFileSync(args[args.indexOf("--body-file") + 1]!, "utf8"); return { ok: true, stdout: "", stderr: "" }; }
     if (command === "gh" && args[0] === "pr" && args[1] === "view" && args.includes("body") && !args.includes("number,url")) return { ok: true, stdout: JSON.stringify({ body }), stderr: "" };
     const result = await baseRunner(command, args, env, cwd);
-    if (command === "gh" && args[0] === "pr" && args[1] === "view" && !args.includes("number,url")) { const detail = JSON.parse(result.stdout); detail.body = body; return { ...result, stdout: JSON.stringify(detail) }; }
+    if (command === "gh" && args[0] === "pr" && args[1] === "view" && !args.includes("number,url")) { const detail = JSON.parse(result.stdout); detail.body = body; detail.headRefOid = currentHead; return { ...result, stdout: JSON.stringify(detail) }; }
     return result;
   };
   const run = (await execute(["run", "start", "--pr", "7", "--action", "description"], runner) as { run: { id: string } }).run.id;
@@ -123,6 +125,24 @@ test("explicit body override is verified and scoped to run, head and body", asyn
   await execute(["body", "7", "--run", run, "--file", file, "--user-body-override"], runner);
   assert.equal((await execute(args, runner) as { phase: number }).phase, 5);
   assert.equal((await execute(args.filter((_, i) => i !== 2 && i !== 3), runner) as { phase: number }).phase, 3);
+  currentHead = "c".repeat(40);
+  assert.equal((await execute(args, runner) as { phase: number }).phase, 5);
+  writeFileSync(file, `${body}\n\n## Evidence\nhead: ${currentHead}\n`);
+  await execute(["body", "7", "--run", run, "--file", file, "--preserve-evidence"], runner);
+  assert.equal((await execute(args, runner) as { phase: number }).phase, 5);
+  writeFileSync(file, `${body}More evidence\n`);
+  await execute(["body", "7", "--run", run, "--file", file, "--preserve-evidence"], runner);
+  assert.equal((await execute(args, runner) as { phase: number }).phase, 5);
+  body = body.replace("concrete", "external change");
+  writeFileSync(file, `${body}Additional evidence\n`);
+  await execute(["body", "7", "--run", run, "--file", file, "--preserve-evidence"], runner);
+  assert.equal((await execute(args, runner) as { phase: number }).phase, 3);
+  body = body.replace("external change", "concrete");
+  writeFileSync(file, body);
+  await execute(["body", "7", "--run", run, "--file", file, "--user-body-override"], runner);
+  writeFileSync(file, body.replace("concrete", "changed"));
+  await execute(["body", "7", "--run", run, "--file", file, "--preserve-evidence"], runner);
+  assert.equal((await execute(args, runner) as { phase: number }).phase, 3);
   body = "Modified externally";
   assert.equal((await execute(args, runner) as { phase: number }).phase, 3);
   const identity = { owner: "acme", repo: "repo", number: 7 };

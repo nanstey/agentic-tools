@@ -161,13 +161,39 @@ function isGhVersionSupported(output: string): boolean {
   return Number(match[1]) > 2 || (Number(match[1]) === 2 && Number(match[2]) >= 99);
 }
 
+const bodyHash = (body: string): string => createHash("sha256").update(body).digest("hex");
+
+// Only carry an override across an append to the Evidence section, not a rewrite.
+function evidenceAppend(before: string, after: string): boolean {
+  if (before === after) return true;
+  const heading = /^## Evidence[ \t]*\r?$/m.exec(before);
+  if (!heading) {
+    if (!after.startsWith(before)) return false;
+    const added = after.slice(before.length);
+    const section = added.match(before.endsWith("\n") ? /^\r?\n## Evidence[ \t]*\r?\n/ : /^\r?\n\r?\n## Evidence[ \t]*\r?\n/);
+    return Boolean(section && !/^## /m.test(added.slice(section[0].length)));
+  }
+  const start = heading.index + heading[0].length;
+  const next = /^## /m.exec(before.slice(start));
+  const end = next ? start + next.index : before.length;
+  const prefix = before.slice(0, end); const suffix = before.slice(end);
+  if (!after.startsWith(prefix) || !after.endsWith(suffix) || after.length <= before.length) return false;
+  const inserted = after.slice(end, after.length - suffix.length);
+  return !/^## /m.test(inserted) && (prefix.endsWith("\n") || inserted.startsWith("\n")) && (!suffix || inserted.endsWith("\n"));
+}
+
 export async function bodyCommand({ args, pr, runner, runId }: MutationContext): Promise<unknown> {
   const file = option(args, "--file"); if (!file) return blocked("body arguments", "--file is required", "PR body file");
-  const result = await updateBody(pr, file, boolean(args, "--preserve-evidence"), runner);
+  const preserve = boolean(args, "--preserve-evidence");
+  const before = runId && preserve ? await readCurrentBody(pr, runner) : undefined;
+  const result = await updateBody(pr, file, preserve, runner);
   updatePrStore(statePath(pr), identityOf(pr), (store) => {
     if (!store.describedHeads.includes(pr.headRefOid)) store.describedHeads.push(pr.headRefOid);
     const run = runId && store.runs[runId];
-    if (run) run.bodyOverride = boolean(args, "--user-body-override") ? { head: pr.headRefOid, hash: createHash("sha256").update(result.body).digest("hex") } : undefined;
+    if (run) {
+      const carried = before !== undefined && run.bodyOverride?.hash === bodyHash(before) && evidenceAppend(before, result.body);
+      run.bodyOverride = boolean(args, "--user-body-override") || carried ? { hash: bodyHash(result.body) } : undefined;
+    }
   });
   return result;
 }

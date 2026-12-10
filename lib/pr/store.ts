@@ -5,7 +5,7 @@ import { defaultStateDir, readOrNull } from "../runtime.ts";
 export interface PrIdentity { owner: string; repo: string; number: number }
 export interface PrRun {
   id: string; action: string; mode: string | null; force: boolean; startedAt: string;
-  round: number; limit: number; drafted_for_changes: boolean; completion: string | null; policyProof?: string; bodyOverride?: { head: string; hash: string };
+  round: number; limit: number; drafted_for_changes: boolean; completion: string | null; policyProof?: string; bodyOverride?: { hash: string; head?: string };
 }
 export type PrRunInput = Omit<PrRun, "limit"> & { limit?: number };
 export interface PrFinding { id: string; category: string }
@@ -49,7 +49,7 @@ function validRunOptions(v: Record<string, unknown>): boolean {
   return (v.mode === null || typeof v.mode === "string") && typeof v.force === "boolean" && typeof v.startedAt === "string" && typeof v.round === "number" && typeof v.limit === "number" && typeof v.drafted_for_changes === "boolean" && (v.completion === null || typeof v.completion === "string") && validPolicyProof(v);
 }
 function validPolicyProof(v: Record<string, unknown>): boolean {
-  return (v.policyProof === undefined || typeof v.policyProof === "string") && (v.bodyOverride === undefined || (obj(v.bodyOverride) && typeof v.bodyOverride.head === "string" && typeof v.bodyOverride.hash === "string"));
+  return (v.policyProof === undefined || typeof v.policyProof === "string") && (v.bodyOverride === undefined || (obj(v.bodyOverride) && (v.bodyOverride.head === undefined || typeof v.bodyOverride.head === "string") && typeof v.bodyOverride.hash === "string"));
 }
 const validPacket = (v: unknown): v is PrPacket => obj(v) && validPacketFields(v);
 function validPacketFields(v: Record<string, unknown>): boolean {

@@ -59,7 +59,7 @@ export async function lifecycleFacts(pr: Snapshot, args: string[], runner: Comma
   }
   const template = await detectTemplate(pr.headRefOid, runner);
   const override = runId ? store.runs[runId]?.bodyOverride : undefined;
-  const overridden = override?.head === pr.headRefOid && override.hash === createHash("sha256").update(pr.body).digest("hex");
+  const overridden = override?.hash === createHash("sha256").update(pr.body).digest("hex");
   if (template.status === "unavailable" && pr.owner === "own" && !overridden) {
     const recovery = template.reason === "missing-head" ? `fetch pull/${pr.number}/head and retry` : template.reason === "symlink" ? "replace the symlink with a regular template file or provide an explicit user override" : template.reason === "oversize" ? "reduce the template to at most 65536 bytes or provide an explicit user override" : "inspect the repository and template for read errors or invalid content, then retry; alternatively provide an explicit user override";
     return blocked("PR template", `${template.reason}${template.path ? `: ${template.path}` : ""} for head ${pr.headRefOid}`, recovery);
