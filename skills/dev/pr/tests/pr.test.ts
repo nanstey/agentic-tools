@@ -287,6 +287,7 @@ test("phase-3 placeholder detection accepts filled descriptions in any template"
   assert.equal(isPlaceholderDescription("Feature", ""), true);
   assert.equal(isPlaceholderDescription("Feature", "## ELI5\n<!-- Explain -->\n## Why\n<!-- Reason -->\n## What\n## Details\n## Evals"), true);
   assert.equal(isPlaceholderDescription("Feature", "## Summary\n## Changes\n## Testing"), true);
+  assert.equal(isPlaceholderDescription("Feature", "## \nDone"), false);
   assert.equal(isPlaceholderDescription("Feature", "## Checklist\n- [ ] Tests added\n- [ ] Docs updated"), true);
   assert.equal(isPlaceholderDescription("Feature", "## Checklist\n- [x] Tests added"), false);
   for (const title of ["", "Title", "Placeholder feature", "TODO: Feature"]) {
