@@ -80,8 +80,16 @@ test("ensureMarker blocks malformed, undefined, foreign-head, wrong-event, tampe
     ["other event", `x\n${ensureMarker("x", head, "APPROVE", []).trim().split("\n").at(-1)}`],
     ["bad digest", `x\n${good.replace(/sha256=\w{64}/, `sha256=${"1".repeat(64)}`)}`],
     ["duplicate", `x\n${good}\n${good}`],
+    ["embedded in prose", `x ${good} y`],
+    ["truncated candidate", `x\n<!-- pr-review: v2 head=${head}`],
   ];
   for (const [name, body] of cases) assert.throws(() => ensureMarker(body, head, "COMMENT", []), /review marker/, name);
+});
+
+test("ensureMarker blocks unparseable finding ids and a marker that omits the supplied findings", () => {
+  assert.throws(() => ensureMarker("x", head, "COMMENT", ["a:b"]), /unsupported characters/);
+  const none = ensureMarker("x", head, "COMMENT", []);
+  assert.throws(() => ensureMarker(none, head, "COMMENT", ["F1"]), /differ from --finding/);
 });
 
 test("review post appends the marker and refuses to post when the stored packet is incomplete", async () => {

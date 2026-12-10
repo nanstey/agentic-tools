@@ -97,11 +97,16 @@ export async function react(pr: Snapshot, operation: string, runner: CommandRunn
   for (const item of reactions) { if (!isRecord(item) || !Number.isSafeInteger(item.id)) return blocked("reaction response", "reaction id malformed", "valid viewer reaction ids"); await invoke(runner, "gh", ["api", "-X", "DELETE", `${endpoint}/${item.id}`], { write: "review-reaction" }); }
   return { removed: reactions.length };
 }
-const MARKER_LINE = /^[ \t]*<!--\s*pr-review:.*-->[ \t]*$/gm;
+const MARKER_CANDIDATE = /<!--\s*pr-review:/g;
+const MARKER_LINE = /^<!-- pr-review: .* -->$/gm;
+const FINDING_ID = /^[A-Za-z0-9_.-]+$/;
 const V2_MARKER = /^<!-- pr-review: v2 head=([a-f\d]{40}) event=(APPROVE|REQUEST_CHANGES|COMMENT) findings=([^\s]*) sha256=([a-f\d]{64}) -->$/;
 /** Return the body with exactly one valid v2 marker for this head and event. Append one built from `findings` when absent; block on a malformed, foreign, or duplicate marker. */
 export function ensureMarker(body: string, head: string, event: string, findings: string[]): string {
+  const bad = findings.find((id) => !FINDING_ID.test(id));
+  if (bad !== undefined) return blocked("review marker", `finding id ${JSON.stringify(bad)} has unsupported characters`, "stable finding ids matching [A-Za-z0-9_.-]");
   const found = body.match(MARKER_LINE) ?? [];
+  if ((body.match(MARKER_CANDIDATE) ?? []).length !== found.length) return blocked("review marker", "body has a pr-review marker that is not alone on its line", "exactly one marker built by `pr marker`, alone on its own line");
   if (!found.length) return `${body.trimEnd()}\n\n${markerValue(head, event, [...findings].sort())}\n`;
   if (found.length > 1) return blocked("review marker", "body has more than one pr-review marker", "exactly one marker built by `pr marker`");
   const parsed = V2_MARKER.exec(found[0]!.trim());
@@ -109,6 +114,7 @@ export function ensureMarker(body: string, head: string, event: string, findings
   const ids = parsed[3] ? parsed[3].split(",") : [];
   if (parsed[1] !== head || parsed[2] !== event) return blocked("review marker", `marker names head ${parsed[1]} event ${parsed[2]}, not head ${head} event ${event}`, "a marker for the head and event being posted");
   if (markerValue(head, event, ids) !== found[0]!.trim() || ids.join(",") !== [...ids].sort().join(",")) return blocked("review marker", "marker digest or finding order is invalid", "a marker built by `pr marker`");
+  if (findings.length && ids.join(",") !== [...findings].sort().join(",")) return blocked("review marker", `marker findings ${ids.join(",") || "(none)"} differ from --finding ${[...findings].sort().join(",")}`, "a marker built with the same --finding ids");
   return body;
 }
 export async function postReview(pr: Snapshot, event: string, body: string, comments: unknown[], runner: CommandRunner, findings: string[] = []): Promise<unknown> {
