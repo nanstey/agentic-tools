@@ -296,7 +296,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
   '    *) echo "{\"error\":{\"data\":{\"approvalFingerprint\":\"ap1-x\",\"grants\":{\"execution\":\"${OFFER:-sandboxed-ui}\",\"capabilities\":[]}}}}"; exit 3 ;; esac ;;' \
   'esac' >"$SB/capabilities/orca"
 chmod +x "$SB/capabilities/orca"
-printf '# c\np.have sandboxed-ui\np.new sandboxed-ui # trailing\n' >"$SB/plugins.txt"
+printf '# c\r\n\r\np.have sandboxed-ui\r\np.new sandboxed-ui # trailing\r\n' >"$SB/plugins.txt"
 : >"$TEST_LOG"
 run orcaok 0 env PATH="$SB/capabilities:$PATH" REPO_ROOT="$FIXTURE" bash -euc 'source "$1/install/modules/orca.sh"; install_orca_plugin_manifest "$2"' test "$FIXTURE" "$SB/plugins.txt"
 has orcaok '(2 current, 0 failed)'

@@ -9,9 +9,9 @@ for p in json.load(sys.stdin).get("result", {}).get("plugins", []):
     print(p["pluginKey"])'
 }
 
-# Read Orca's approval_required JSON on stdin and print its fingerprint when the
-# offered access equals EXPECTED ("<execution> [capability ...]"). Exit 2 and
-# print the offered access to stderr otherwise.
+# Read Orca's approval_required JSON on stdin and print "ok <fingerprint>" when the
+# offered access equals EXPECTED ("<execution> [capability ...]"), else
+# "mismatch <offered access>".
 orca_match_grants() {
   python3 -c '
 import json, sys
@@ -21,24 +21,24 @@ g = d["grants"]
 caps = sorted(c if isinstance(c, str) else str(c.get("id") or c.get("name") or json.dumps(c, sort_keys=True)) for c in g.get("capabilities", []))
 offered = [g["execution"]] + caps
 if offered[0] == expected[0] and offered[1:] == sorted(expected[1:]):
-    print(d["approvalFingerprint"])
+    print("ok", d["approvalFingerprint"])
 else:
-    print(" ".join(offered), file=sys.stderr); sys.exit(2)' "$1"
+    print("mismatch", " ".join(offered))' "$1"
 }
 
 # Run "orca plugin install|update TARGET". On approval_required (exit 3), approve
 # only when the offered access matches EXPECTED.
 orca_plugin_apply() {
-  local verb="$1" target="$2" expected="$3" out rc=0 fp offered
+  local verb="$1" target="$2" expected="$3" out rc=0 verdict
   out="$(orca plugin "$verb" "$target" --json 2>/dev/null)" || rc=$?
   [ "$rc" -eq 3 ] || return "$rc"
-  if ! fp="$(orca_match_grants "$expected" <<<"$out" 2>"${TMPDIR:-/tmp}/orca-grants.$$")"; then
-    offered="$(cat "${TMPDIR:-/tmp}/orca-grants.$$" 2>/dev/null)"; rm -f "${TMPDIR:-/tmp}/orca-grants.$$"
-    echo "  [orca-plugins] $target needs review: offered access '$offered' differs from manifest '$expected'" >&2
-    return 1
-  fi
-  rm -f "${TMPDIR:-/tmp}/orca-grants.$$"
-  orca plugin "$verb" "$target" --json --approve "$fp" >/dev/null 2>&1
+  verdict="$(orca_match_grants "$expected" <<<"$out")" || return 1
+  case "$verdict" in
+    "ok "*) orca plugin "$verb" "$target" --json --approve "${verdict#ok }" >/dev/null 2>&1 ;;
+    *)
+      echo "  [orca-plugins] $target needs review: offered access '${verdict#mismatch }' differs from manifest '$expected'" >&2
+      return 1 ;;
+  esac
 }
 
 # Install or update each plugin in a manifest through Orca's own CLI. A ./path
@@ -52,11 +52,14 @@ install_orca_plugin_manifest() {
   if [ ! -f "$manifest" ]; then
     echo "  [orca-plugins] no source $manifest, skipping"; return
   fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "  [orca-plugins] python3 is required to read Orca's JSON output" >&2; return 1
+  fi
   if ! have="$(orca_installed_plugins)"; then
     echo "  [orca-plugins] Orca is not reachable (is it running?), skipping"; return
   fi
   while IFS= read -r line || [ -n "$line" ]; do
-    line="${line%%#*}"
+    line="${line%$'\r'}"; line="${line%%#*}"
     read -r source expected <<<"$line"
     [ -n "$source" ] || continue
     if [ -z "$expected" ]; then
