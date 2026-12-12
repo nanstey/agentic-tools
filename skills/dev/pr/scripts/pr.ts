@@ -13,6 +13,7 @@ import { nextPhase } from "./core/lifecycle.ts";
 import { isPlaceholderDescription } from "./core/facts.ts";
 import { option, positional, parseArguments } from "./cli/args.ts";
 import { systemClock, systemRunner, blocked, type Clock, type CommandRunner } from "./core/runner.ts";
+import { accountRunner } from "./core/account-runner.ts";
 import { guard, draft, push } from "./core/guard.ts";
 import { authorizeCommand, mutationCommand, nextCommand, runCommand, snapshotCommand, snapshotTarget, type MutationHandler } from "./core/commands.ts";
 import { attach, bodyCommand } from "./phases/03-body.ts";
@@ -44,6 +45,7 @@ const MUTATIONS: Record<string, MutationHandler> = {
 };
 
 export async function execute(args: string[], runner: CommandRunner = systemRunner, clock: Clock = systemClock, judge: Judge = jevFromEnv()): Promise<unknown> {
+  if (runner === systemRunner) runner = accountRunner(runner, args);
   const [command, ...rest] = args;
   if (!command) return blocked("usage", "missing subcommand", "pr <subcommand>");
   parseArguments(rest);
