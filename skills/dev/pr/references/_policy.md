@@ -42,7 +42,7 @@ Start at the lowest supported depth; raise one level for weak tests, wide impact
 - The agent discovers expected required jobs from trusted repository policy, branch protection/rulesets, and workflows, including external-check obligations. `pr checks inventory` supplies observations; it does not decide policy.
 - Merge passes the complete policy-selected list with `--required <check...>`. If trusted policy establishes that none are required, use `--no-required-checks --policy-proof <text>`; this reason is required and recorded in the run. Never treat missing observations as proof.
 - Zero observed checks never pass by themselves. Skipped or neutral results satisfy an obligation only when trusted policy proves they are valid for this change.
-- API, auth, pagination, rate-limit, permission, or missing-evidence failures mean incomplete/blocked, not no checks.
+- API, auth, pagination, rate-limit, permission, or missing-evidence failures mean incomplete/blocked, not no checks. A plan-limited protection or rulesets endpoint is reported in inventory's `unavailable` list; it is missing policy evidence, not proof that no rules exist.
 
 - Classify each expected job by dependency and gate: independent CI, automated-review-dependent CI, human approval, or later queue/release.
 - Run independent CI before quality/security review; run review-dependent CI only after its prerequisites.
