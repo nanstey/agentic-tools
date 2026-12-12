@@ -20,12 +20,14 @@ test("mapped account supplies a redacted token without changing ambient auth", a
     };
     const ambient = { AGENTIC_TOOLS_CONFIG: config, GH_TOKEN: "ambient", GITHUB_TOKEN: "other" };
     const result = await accountRunner(fake, [], ambient)("gh", ["pr", "view"], ambient);
-    assert.deepEqual(calls[1]!.args, ["auth", "token", "-u", "mapped"]);
+    assert.deepEqual(calls[1]!.args, ["auth", "token", "-h", "github.com", "-u", "mapped"]);
     assert.equal(calls[1]!.env!.GH_TOKEN, undefined);
     assert.equal(calls[2]!.env!.GH_TOKEN, "secret-value");
     assert.equal(result.stdout, "[REDACTED]");
     assert.equal(result.stderr, "error [REDACTED]");
     assert.equal(ambient.GH_TOKEN, "ambient");
+    await assert.rejects(accountRunner(fake, [], ambient)("gh", ["api", "repos/other/repo/pulls/1"], ambient), /different configured GitHub account/);
+    await assert.rejects(accountRunner(fake, [], { ...ambient, GH_HOST: "enterprise.example" })("gh", ["pr", "view"], { ...ambient, GH_HOST: "enterprise.example" }), /requires github.com/);
     calls.length = 0;
     await accountRunner(fake, ["https://github.com/other/repo/pull/1"], ambient)("gh", ["pr", "view"], ambient);
     assert.equal(calls.length, 1);
