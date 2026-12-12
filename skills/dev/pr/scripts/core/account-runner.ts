@@ -35,20 +35,22 @@ export function accountRunner(runner: CommandRunner, invocation: string[], env: 
         throw new Error("repository target uses a different configured GitHub account");
     };
     checkTarget(repoFlag >= 0 ? args[repoFlag + 1] : apiRepo);
-    if (!account) return runner(command, args, callEnv, cwd, timeoutMs);
-    if (callEnv.GH_HOST && callEnv.GH_HOST !== "github.com") throw new Error("configured GitHub account requires github.com");
-    if (invocation.some((arg) => /^https?:\/\//i.test(arg) && !/^https?:\/\/github\.com\//i.test(arg))) throw new Error("configured GitHub account requires github.com");
-    const authEnv: NodeJS.ProcessEnv = { ...callEnv, GH_PROMPT_DISABLED: "1" };
-    delete authEnv.GH_TOKEN;
-    delete authEnv.GITHUB_TOKEN;
-    const tokenResult = await runner("gh", ["auth", "token", "-h", "github.com", "-u", account.login], authEnv, cwd);
-    const token = tokenResult.stdout.trim();
-    if (!tokenResult.ok || !token) throw new Error(`could not retrieve GitHub token for configured account ${account.login}`);
-    const result = await runner(command, args, { ...callEnv, GH_TOKEN: token }, cwd, timeoutMs);
+    let token = "";
+    if (account) {
+      if (callEnv.GH_HOST && callEnv.GH_HOST !== "github.com") throw new Error("configured GitHub account requires github.com");
+      if (invocation.some((arg) => /^https?:\/\//i.test(arg) && !/^https?:\/\/github\.com\//i.test(arg))) throw new Error("configured GitHub account requires github.com");
+      const authEnv: NodeJS.ProcessEnv = { ...callEnv, GH_PROMPT_DISABLED: "1" };
+      delete authEnv.GH_TOKEN;
+      delete authEnv.GITHUB_TOKEN;
+      const tokenResult = await runner("gh", ["auth", "token", "-h", "github.com", "-u", account.login], authEnv, cwd);
+      token = tokenResult.stdout.trim();
+      if (!tokenResult.ok || !token) throw new Error(`could not retrieve GitHub token for configured account ${account.login}`);
+    }
+    const result = await runner(command, args, token ? { ...callEnv, GH_TOKEN: token } : callEnv, cwd, timeoutMs);
     if (result.ok && args[0] === "pr" && args[1] === "view" && args.includes("number,url")) {
       try { const data = JSON.parse(result.stdout) as { url?: string }; checkTarget(data.url ? slug(data.url) ?? "invalid" : undefined); }
       catch (error) { if (error instanceof SyntaxError) throw new Error("invalid GitHub PR response"); throw error; }
     }
-    return { ...result, stdout: result.stdout.replaceAll(token, "[REDACTED]"), stderr: result.stderr.replaceAll(token, "[REDACTED]") };
+    return token ? { ...result, stdout: result.stdout.replaceAll(token, "[REDACTED]"), stderr: result.stderr.replaceAll(token, "[REDACTED]") } : result;
   };
 }
