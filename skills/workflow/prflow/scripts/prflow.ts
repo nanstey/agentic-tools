@@ -193,17 +193,18 @@ async function main(argv: string[]): Promise<number> {
   const stateDir = values["state-dir"] ?? defaultStateDir();
   const withStore = <T>(fn: (store: Store) => T): T => withStoreIn(stateDir, fn);
   if (cmd === "status") {
-    const s = withStore((store) => status(store, Date.now()));
-    if (!values.sessions) {
-      console.log(format === "json" ? JSON.stringify(s, null, 2) : renderStatus(s));
-      return 0;
-    }
-    // Read Orca sessions only after the store is closed; a config error marks deliveries unknown.
+    // A config error marks deliveries unknown and hides no ignored repos.
     const deps = realDeps();
     const loaded = await loadConfig({ config: values.config ?? (process.env.AGENTIC_TOOLS_CONFIG || undefined), user: values.user, owners: values.owner, repos: values.repo }, deps.whoami).then(
       (l) => l.config,
       (e: unknown) => (e instanceof Error ? e : new Error(String(e))),
     );
+    const s = withStore((store) => status(store, Date.now(), loaded instanceof Error ? [] : loaded.ignore));
+    if (!values.sessions) {
+      console.log(format === "json" ? JSON.stringify(s, null, 2) : renderStatus(s));
+      return 0;
+    }
+    // Read Orca sessions only after the store is closed.
     if (!(loaded instanceof Error)) deps.setChildTimeout(loaded.rails.childTimeoutSeconds * 1000);
     const withD = await withDeliveries(s, deps, loaded, Date.parse(s.now));
     console.log(format === "json" ? JSON.stringify(withD, null, 2) : renderStatus(withD));

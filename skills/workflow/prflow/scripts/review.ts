@@ -66,7 +66,7 @@ import { projectFor, type Config } from "./core/config.ts";
 import { MINUTE_MS, OPEN_STATES } from "./core/rails.ts";
 import type { Classification, PrSnapshot, Review } from "../../../../lib/pr/types.ts";
 import { beginDispatch, finishDispatch } from "./dispatch.ts";
-import { fetchReviewPr, type ScanResult } from "./scan.ts";
+import { fetchReviewPr, itemIgnored, repoIgnored, type ScanResult } from "./scan.ts";
 import type { Dispatch, Store } from "./store.ts";
 import type { Act, Annotate, Monitor, TickDeps, TickOptions } from "./tick.ts";
 
@@ -443,7 +443,7 @@ async function reap(c: ReviewCtx, prs: Map<string, PrSnapshot>): Promise<void> {
   }
   const completed = store.dispatchesOfKind(REVIEW_KIND, ["done", "failed", "stale", "abandoned"]);
   for (const wt of await c.view.worktrees()) {
-    if (!isReviewBranch(wt.branch)) continue;
+    if (!isReviewBranch(wt.branch) || repoIgnored(c.cfg, wt.repo)) continue;
     const launched = new Set(completed.filter((d) => d.worktree === wt.id && d.sessionHandle && store.hasLedgerRef(`prflow-launched:${d.sessionHandle}`)).map((d) => d.sessionHandle as string));
     for (const session of await c.view.sessions(wt.id)) {
       if (session.kind !== "terminal" || !launched.has(session.handle) || store.openDispatches().some((d) => d.sessionHandle === session.handle) || isBusy(session) || session.lastActivityAt === null) continue;
@@ -564,6 +564,7 @@ export function makeReviewFlow(deps: TickDeps, store: Store, cfg: Config, templa
       const byKey = reviewItems(items);
       const prs = reviewerPrs(_result);
       for (const d of store.dispatchesOfKind(REVIEW_KIND, OPEN_STATES)) {
+        if (itemIgnored(cfg, d.item)) continue;
         const item = byKey.get(d.item.toLowerCase());
         const pr = prs.get(d.item.toLowerCase());
         if (await finishDeduped(c, d, pr)) continue;

@@ -50,8 +50,8 @@ export interface ScanResult {
 /** Whether `repo` (`owner/repo`) is in the shared `orchestrator.ignore` list: prflow skips it entirely. */
 export const repoIgnored = (cfg: Pick<Config, "ignore">, repo: string): boolean => isIgnored(cfg.ignore, [repo]);
 
-/** Item key `owner/repo#number` of an ignored repo. */
-export const itemIgnored = (cfg: Pick<Config, "ignore">, item: string): boolean => repoIgnored(cfg, item.replace(/#\d+$/, ""));
+/** Item key (`owner/repo#number` or `owner/repo@branch`) of an ignored repo. */
+export const itemIgnored = (cfg: Pick<Config, "ignore">, item: string): boolean => repoIgnored(cfg, item.replace(/(?:#\d+|@.*)$/, ""));
 
 /** Search scopes for one account: owners and repos are separate queries; none means unscoped. */
 export function scopes(a: Account): string[][] {

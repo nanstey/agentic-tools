@@ -53,6 +53,13 @@ export const DEFAULT_WORKTREE_STATUS: WorktreeStatusConfig = { dryRun: true, ign
 
 const nonEmptyStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string" && x.length > 0);
 
+/** Validated `orchestrator.ignore`, without case-insensitive duplicates. */
+function parseRepoIgnore(v: unknown, top: (msg: string) => never): string[] {
+  if (v === undefined) return [];
+  if (!nonEmptyStrings(v)) return top("orchestrator.ignore must be an array of non-empty strings");
+  return v.filter((r, i) => v.findIndex((x) => x.toLowerCase() === r.toLowerCase()) === i);
+}
+
 function parseWorktreeStatus(v: unknown, orchestratorIgnore: unknown, fail: (msg: string) => never, top: (msg: string) => never): WorktreeStatusConfig {
   const out: WorktreeStatusConfig = { ...DEFAULT_WORKTREE_STATUS, ignore: [] };
   if (v !== undefined) {
@@ -318,6 +325,6 @@ export function parseConfig(text: string, source: string): Config {
     review: parseReview(o.review, fail),
     taskStatuses: parseTaskStatuses(toolSection(shared, "taskStatus", source), (msg) => top(`taskStatus.${msg}`)),
     worktreeStatus: parseWorktreeStatus(o.worktreeStatus, toolSection(shared, "orchestrator", source).ignore, fail, top),
-    ignore: [...(parseWorktreeStatus(undefined, toolSection(shared, "orchestrator", source).ignore, fail, top).ignore)],
+    ignore: parseRepoIgnore(toolSection(shared, "orchestrator", source).ignore, top),
   };
 }

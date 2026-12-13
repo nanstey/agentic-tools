@@ -71,6 +71,21 @@ describe("tick", () => {
     assert.equal(s.item("Acme/skip#9")?.paused, true);
   });
 
+  it("leaves open dispatches of an ignored repo untouched and hides branch-keyed events", async () => {
+    const s = tempStore();
+    const w = world();
+    const c = { ...cfg(), ignore: ["acme/skip"] };
+    const d = s.createDispatch("Acme/skip#2", "v1", "ci", T0);
+    s.transition(d.id, "launched", T0, { leaseUntil: T0 + 1 });
+    s.appendEvent(T0, { type: "needs-decision", item: "Acme/skip@feat", detail: "blocked" });
+    w.clock = T0 + 60 * MIN;
+    const out = await tick(fakeTickDeps(w), s, c, { dryRun: true });
+    assert.equal(out.stdout, "");
+    assert.equal(s.dispatch(d.id)?.state, "launched");
+    const shown = status(s, T0, c.ignore);
+    assert.deepEqual([shown.openDispatches.length, status(s, T0).openDispatches.length], [0, 1]);
+  });
+
   it("does nothing while prflow is paused, then reports the held events after resume", async () => {
     const s = tempStore();
     const w = world({ prs: { "Acme/x#1": BEHIND } });

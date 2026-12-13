@@ -4,6 +4,7 @@ import { isOpen } from "./core/rails.ts";
 import { finishDispatch, pauseItem } from "./dispatch.ts";
 import type { Delivery } from "./delivery.ts";
 import type { Store } from "./store.ts";
+import { itemIgnored } from "./scan.ts";
 import { idleParks, inFlightRow, META } from "./tick.ts";
 
 function openWithParks(store: Store, now: number) {
@@ -12,14 +13,15 @@ function openWithParks(store: Store, now: number) {
   return open.map((d) => [d, parked.get(d.id) ?? null] as const);
 }
 
-export function status(store: Store, now: number) {
+export function status(store: Store, now: number, ignore: string[] = []) {
+  const hidden = (item: string) => itemIgnored({ ignore }, item);
   const lastScanAt = store.getMeta(META.lastScanAt);
   const nextTickAt = Number(store.getMeta(META.nextTickAt) ?? 0);
   return {
     stateDir: store.dir,
     now: new Date(now).toISOString(),
     paused: store.systemPaused(),
-    pausedItems: store.pausedItems().map((i) => ({
+    pausedItems: store.pausedItems().filter((i) => !hidden(i.key)).map((i) => ({
       item: i.key,
       reason: i.pausedReason,
       since: i.pausedAt !== null ? new Date(i.pausedAt).toISOString() : null,
@@ -30,8 +32,8 @@ export function status(store: Store, now: number) {
       nextTickAt: nextTickAt > now ? new Date(nextTickAt).toISOString() : null,
     },
     lastScanAt: lastScanAt !== null ? new Date(Number(lastScanAt)).toISOString() : null,
-    items: lastScanAt !== null ? store.currentItems(Number(lastScanAt)) : store.pausedItems(),
-    openDispatches: openWithParks(store, now).map(([d, parkedUntil]) => ({
+    items: (lastScanAt !== null ? store.currentItems(Number(lastScanAt)) : store.pausedItems()).filter((i) => !hidden(i.key)),
+    openDispatches: openWithParks(store, now).filter(([d]) => !hidden(d.item)).map(([d, parkedUntil]) => ({
       ...d,
       parkedUntil: parkedUntil !== null ? new Date(parkedUntil).toISOString() : null,
       leaseExpiresAt: d.leaseUntil !== null ? new Date(d.leaseUntil).toISOString() : null,

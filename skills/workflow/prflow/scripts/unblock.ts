@@ -20,6 +20,7 @@ import { parsePr, parsePrRefs, prArgs } from "./adapters/gh.ts";
 import { isReviewWorktree, parseWorktrees, type OrcaWorktree } from "./adapters/orca.ts";
 import { dryRunBlocked, dryRunSlot, once } from "./actions.ts";
 import { accountFor, type Config } from "./core/config.ts";
+import { repoIgnored } from "./scan.ts";
 import { leaseUntil } from "./core/rails.ts";
 import type { Check, PrSnapshot } from "../../../../lib/pr/types.ts";
 import { beginDispatch, finishDispatch, type TickContext } from "./dispatch.ts";
@@ -214,7 +215,7 @@ export function makeUnblock(deps: TickDeps, store: Store, cfg: Config) {
   return async (ctx: TickContext, opts: TickOptions): Promise<void> => {
     const blocked = cfg.taskStatuses.blocked;
     if (!cfg.worktrees || !blocked || blocked === cfg.taskStatuses.paused) return;
-    const rows = parseWorktrees(await deps.orcaWorktrees(), []).filter((w) => w.id && w.workspaceStatus === blocked && !isReviewWorktree(w.branch, folderOf(w.path)));
+    const rows = parseWorktrees(await deps.orcaWorktrees(), []).filter((w) => w.id && w.workspaceStatus === blocked && !isReviewWorktree(w.branch, folderOf(w.path)) && !repoIgnored(cfg, w.repo));
     if (!rows.length) return;
     let records: Record<string, BlockedRecord>;
     try {

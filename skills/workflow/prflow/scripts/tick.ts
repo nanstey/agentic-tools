@@ -276,7 +276,7 @@ export async function tick(
     store.setMeta(META.lastScanAt, String(now));
     const ctx: TickContext = { now, tickId: runId, rails: cfg.rails };
     if (hooks.monitor) await hooks.monitor(ctx, result, items, opts);
-    reconcile(store, ctx, hooks.verify?.(result));
+    reconcile(store, ctx, hooks.verify?.(result), (d) => itemIgnored(cfg, d.item));
     if (hooks.act) await hooks.act(ctx, result, items, opts);
 
     const shown = hooks.annotate ? hooks.annotate(items) : items;
