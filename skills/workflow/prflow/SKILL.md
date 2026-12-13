@@ -39,6 +39,8 @@ An optional `prflow.dispatch` object controls [Pi Dispatch](#pi-dispatch): `prfl
 
 An optional `prflow.worktreeStatus` object controls [Worktree Status](#worktree-status): `prflow.worktreeStatus.dryRun` (default `true`, separate from the other dry runs) and `prflow.worktreeStatus.ignore` (repos by Orca folder name, repo name, or `owner/repo`, case-insensitive; default `[]`). The shared `orchestrator.ignore` list is added to it.
 
+The shared `orchestrator.ignore` list also makes prflow skip whole repos. Entries of the form `owner/repo` (case-insensitive; a bare repo or folder name does not match) are left out of every scan: no ledger items, dispatches, `needs-decision` or other events, paused or in-flight lines, or review worktrees. Existing ledger rows for an ignored repo are kept but hidden from the report and feed; removing the entry shows them again. `prflow.worktreeStatus.ignore` stays worktree-only.
+
 [Unblock](#unblock) and [Worktree Status](#worktree-status) read the Orca board status ids from the shared `taskStatus.statuses` section (the one orca-task-status uses). It runs only when `taskStatus.statuses.blocked` is set.
 
 An optional `prflow.review` object controls [Reviews](#reviews): `prflow.review.dryRun` (default `true`; while true no reviewer session is created or launched, so nothing is posted), `prflow.review.maxConcurrent` (default 2), `prflow.review.sessionReviews` (default 5), `prflow.review.idleCloseHours` (default 24), and `prflow.review.statuses` (Orca status ids for draft, reviewing, changes, and approved).

@@ -28,6 +28,11 @@ export interface Config {
   taskStatuses: Partial<Record<State, string>>;
   /** Board column sync for development worktrees (`scripts/worktree-status.ts`). */
   worktreeStatus: WorktreeStatusConfig;
+  /**
+   * Repos (`owner/repo`, case-insensitive) prflow leaves out entirely: no scan,
+   * ledger items, dispatches, or events. The shared `orchestrator.ignore` list.
+   */
+  ignore: string[];
 }
 
 export interface WorktreeStatusConfig {
@@ -313,5 +318,6 @@ export function parseConfig(text: string, source: string): Config {
     review: parseReview(o.review, fail),
     taskStatuses: parseTaskStatuses(toolSection(shared, "taskStatus", source), (msg) => top(`taskStatus.${msg}`)),
     worktreeStatus: parseWorktreeStatus(o.worktreeStatus, toolSection(shared, "orchestrator", source).ignore, fail, top),
+    ignore: [...(parseWorktreeStatus(undefined, toolSection(shared, "orchestrator", source).ignore, fail, top).ignore)],
   };
 }

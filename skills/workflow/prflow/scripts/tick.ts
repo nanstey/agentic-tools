@@ -12,7 +12,7 @@ import { backoffMs } from "./core/rails.ts";
 import { changeNote, renderTickReport, snapshotOf, sortItems, tickFingerprint, type Snapshot } from "./core/report.ts";
 import type { Classification } from "../../../../lib/pr/types.ts";
 import { reconcile, type TickContext } from "./dispatch.ts";
-import { plan, scan, type CmdResult, type Deps, type ScanResult, type SearchCache } from "./scan.ts";
+import { itemIgnored, plan, scan, type CmdResult, type Deps, type ScanResult, type SearchCache } from "./scan.ts";
 import type { SearchHit } from "./adapters/gh.ts";
 import type { Dispatch, ItemRow, Store } from "./store.ts";
 
@@ -283,13 +283,14 @@ export async function tick(
     const actionable = sortItems(shown).filter((c) => c.kind !== "waiting");
     const prevFp = store.getMeta(META.reportFp);
     const prevRows = readSnapshot(store);
-    const open = store.openDispatches();
+    const open = store.openDispatches().filter((d) => !itemIgnored(cfg, d.item));
     const reportAt = deps.now();
-    const report = tickReport(actionable, open, store.pausedItems(), reportAt, prevFp === null ? null : prevRows, shown.filter((c) => c.kind === "waiting"), idleParks(store, open, reportAt));
+    const report = tickReport(actionable, open, store.pausedItems().filter((i) => !itemIgnored(cfg, i.key)), reportAt, prevFp === null ? null : prevRows, shown.filter((c) => c.kind === "waiting"), idleParks(store, open, reportAt));
     const changed = report.fp !== (prevFp ?? "");
     const { events, offset } = store.readEventsFrom(Number(store.getMeta(META.eventsOffset) ?? 0));
     const parts: string[] = [];
-    if (events.length) parts.push(`## New events (${events.length})`, ...events.map(renderEvent), "");
+    const feed = events.filter((e) => e.item === null || !itemIgnored(cfg, e.item));
+    if (feed.length) parts.push(`## New events (${feed.length})`, ...feed.map(renderEvent), "");
     if (changed && prevFp !== null) parts.push(report.text || "Nothing to report.");
     else if (changed && report.text) parts.push(report.text);
     store.setMeta(META.eventsOffset, String(offset));

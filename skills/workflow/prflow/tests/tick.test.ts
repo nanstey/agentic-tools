@@ -56,6 +56,21 @@ describe("tick", () => {
     assert.equal((await tick(fakeTickDeps(w), s, cfg(), { dryRun: true })).stdout, "");
   });
 
+  it("hides ignored repos: no report rows, events, paused or in-flight lines, and keeps the ledger", async () => {
+    const s = tempStore();
+    const w = world({ prs: { "Acme/x#1": BEHIND, "Acme/skip#2": BEHIND } });
+    const c = { ...cfg(), ignore: ["acme/SKIP"] };
+    s.pauseItem("Acme/skip#9", "old pause", T0);
+    s.upsertItems([{ key: "Acme/skip#2", account: "me", kind: "behind", version: "v", title: "t", url: "u", status: "s", nextAction: "n", owner: "me" } as never], T0);
+    s.appendEvent(T0, { type: "needs-decision", item: "Acme/skip#2", detail: "dirty worktree" });
+    s.appendEvent(T0, { type: "paused", item: "Acme/skip#9", detail: "old pause" });
+    const out = (await tick(fakeTickDeps(w), s, c, { dryRun: true })).stdout;
+    assert.match(out, /Acme\/x#1/);
+    assert.doesNotMatch(out, /skip/i);
+    assert.ok(s.item("Acme/skip#2"));
+    assert.equal(s.item("Acme/skip#9")?.paused, true);
+  });
+
   it("does nothing while prflow is paused, then reports the held events after resume", async () => {
     const s = tempStore();
     const w = world({ prs: { "Acme/x#1": BEHIND } });

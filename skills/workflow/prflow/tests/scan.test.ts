@@ -9,7 +9,7 @@ import { plan, scan, scopes, type CmdResult, type Deps } from "../scripts/scan.t
 import { ME, prResponse } from "./fixtures.ts";
 
 const account = (login: string, owners: string[] = [], repos: string[] = []): Account => ({ login, owners, repos });
-const config = (accounts: Account[], worktrees = true): Config => ({ accounts, limit: DEFAULT_LIMIT, worktrees, rails: DEFAULT_RAILS, actions: DEFAULT_ACTIONS, dispatch: DEFAULT_DISPATCH, review: DEFAULT_REVIEW, taskStatuses: {}, worktreeStatus: DEFAULT_WORKTREE_STATUS });
+const config = (accounts: Account[], worktrees = true): Config => ({ accounts, limit: DEFAULT_LIMIT, worktrees, rails: DEFAULT_RAILS, actions: DEFAULT_ACTIONS, dispatch: DEFAULT_DISPATCH, review: DEFAULT_REVIEW, taskStatuses: {}, worktreeStatus: DEFAULT_WORKTREE_STATUS, ignore: [] });
 const DEFAULT_CONFIG = config([account(ME, ["Acme"])]);
 
 const okJson = (v: unknown): CmdResult => ({ ok: true, stdout: JSON.stringify(v), stderr: "" });
@@ -94,6 +94,25 @@ describe("scan", () => {
     assert.deepEqual(r.prs.map((p) => `${p.repo}#${p.number}:${p.role}:${p.account}`), [`Acme/x#1:author:${ME}`, `Acme/y#3:reviewer:${ME}`]);
     assert.deepEqual(r.errors, [`${ME}: Acme/x#2: Could not resolve`]);
     assert.deepEqual(plan(r).map((c) => c.kind), ["mergeable", "review-requested"]);
+  });
+
+  it("leaves out PRs and worktrees of ignored repos, matching owner/repo case-insensitively", async () => {
+    const { deps, calls } = fakeDeps({
+      own: [hit("Acme/skipme", 1), hit("Acme/x", 2)],
+      asked: [hit("acme/SkipMe", 3)],
+      prs: { "Acme/skipme#1": okJson(prResponse()), "Acme/x#2": okJson(prResponse()), "acme/SkipMe#3": okJson(prResponse()) },
+      worktrees: [{ id: "r::/w", repoId: "r", path: "/w", branch: "b", displayName: "b", linkedPR: 7, repo: "Acme/skipme" }],
+    });
+    const r = await scan(deps, { ...DEFAULT_CONFIG, ignore: ["ACME/SkipMe"] });
+    assert.deepEqual(r.prs.map((p) => `${p.repo}#${p.number}`), ["Acme/x#2"]);
+    assert.deepEqual(r.worktrees, []);
+    assert.ok(!calls.some(([, c]) => c.join(" ").includes("skipme") && c[0] !== "search"));
+  });
+
+  it("does not match an ignore entry by repo name alone", async () => {
+    const { deps } = fakeDeps({ own: [hit("Acme/x", 2)], prs: { "Acme/x#2": okJson(prResponse()) } });
+    const r = await scan(deps, { ...DEFAULT_CONFIG, ignore: ["x"] });
+    assert.equal(r.prs.length, 1);
   });
 
   it("runs each account with its own login and scope", async () => {
