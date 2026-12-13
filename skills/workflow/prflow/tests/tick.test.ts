@@ -78,10 +78,12 @@ describe("tick", () => {
     const d = s.createDispatch("Acme/skip#2", "v1", "ci", T0);
     s.transition(d.id, "launched", T0, { leaseUntil: T0 + 1 });
     s.appendEvent(T0, { type: "needs-decision", item: "Acme/skip@feat", detail: "blocked" });
+    s.pauseItem("Acme/skip#7", "loop breaker: 8 starts", T0);
     w.clock = T0 + 60 * MIN;
     const out = await tick(fakeTickDeps(w), s, c, { dryRun: true });
     assert.equal(out.stdout, "");
     assert.equal(s.dispatch(d.id)?.state, "launched");
+    assert.equal(s.item("Acme/skip#7")?.paused, true);
     const shown = status(s, T0, c.ignore);
     assert.deepEqual([shown.openDispatches.length, status(s, T0).openDispatches.length], [0, 1]);
   });

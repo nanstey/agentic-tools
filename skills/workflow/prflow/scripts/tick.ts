@@ -235,9 +235,9 @@ export type Annotate = (items: Classification[]) => Classification[];
 const OBSOLETE_PAUSE_PREFIX = "loop breaker";
 
 /** Lift pauses set by the removed loop rail, so those items are not stuck. */
-export function liftObsoletePauses(store: Store, now: number): void {
+export function liftObsoletePauses(store: Store, now: number, cfg: Pick<Config, "ignore">): void {
   for (const item of store.pausedItems()) {
-    if (!(item.pausedReason ?? "").startsWith(OBSOLETE_PAUSE_PREFIX)) continue;
+    if (!(item.pausedReason ?? "").startsWith(OBSOLETE_PAUSE_PREFIX) || itemIgnored(cfg, item.key)) continue;
     if (store.resumeItem(item.key)) store.appendEvent(now, { type: "resumed", item: item.key, detail: "lifted a pause from a removed rail" });
   }
 }
@@ -262,7 +262,7 @@ export async function tick(
   const runId = store.startRun(start, opts.dryRun);
   let rateLimitedOnly = false;
   try {
-    liftObsoletePauses(store, start);
+    liftObsoletePauses(store, start, cfg);
     const result = await withBudget(scan({ ...deps, searchCache: searchCache(store) }, cfg), cfg.rails.pollBudgetSeconds * 1000, "scan");
     if (result.errors.length) {
       rateLimitedOnly = result.rateLimited.length === result.errors.length;
