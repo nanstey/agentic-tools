@@ -151,7 +151,8 @@ measure() {
   if [ $status -eq 0 ]; then cat "$lizard_try" >>"$lizard_out"; return; fi
   if [ $# -eq 1 ]; then
     local reason
-    if [ $status -eq 124 ] || [ $status -eq 137 ]; then reason="timeout after ${file_timeout}s"
+    if [ $status -eq 124 ]; then reason="timeout after ${file_timeout}s"
+    elif [ $status -eq 137 ]; then reason="killed (SIGKILL, likely timeout after ${file_timeout}s)"
     else reason="$(grep -v '^[[:space:]]*$' "$lizard_err" | tail -n 1 | cut -c1-160)"; fi
     reason="${reason//$'\n'/ }"
     printf '%s\0%s\0' "$1" "${reason:-exit $status}" >>"$lizard_fail"
