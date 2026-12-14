@@ -10,7 +10,7 @@ if command -v lizard >/dev/null 2>&1; then echo "lizard"; exit 0; fi
 if python3 -I -c 'import lizard' >/dev/null 2>&1; then echo "python3 -I -m lizard"; exit 0; fi
 # uvx/pipx download an unpinned package. Set COMPLEXITY_NO_FETCH=1 to disable.
 if [ "${COMPLEXITY_NO_FETCH:-0}" != 1 ]; then
-  if command -v uvx >/dev/null 2>&1; then echo "uvx lizard"; exit 0; fi
-  if command -v pipx >/dev/null 2>&1; then echo "pipx run lizard"; exit 0; fi
+  if command -v uvx >/dev/null 2>&1; then echo "uvx --from lizard>=1.25.1 lizard"; exit 0; fi
+  if command -v pipx >/dev/null 2>&1; then echo "pipx run --spec lizard>=1.25.1 lizard"; exit 0; fi
 fi
 exit 3

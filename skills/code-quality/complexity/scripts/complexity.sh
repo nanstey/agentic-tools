@@ -11,7 +11,10 @@
 #   --args N   parameter count limit            (default 5)
 #   --all      list every function, not only violations
 # Output: TSV  CCN  NLOC  PARAMS  FUNCTION  LOCATION  FLAGS   (header first; summary on stderr)
-# Exit: 0 analyzed (violations are data, not failure), 2 bad usage, 3 Lizard unavailable or failed.
+#   A file Lizard crashes or times out on is isolated and reported as a trailing stdout line:
+#     # not measurable (tool error: <reason>): <path>
+#   Env: COMPLEXITY_TIMEOUT (batch, default 600s), COMPLEXITY_FILE_TIMEOUT (isolation runs, default 60s).
+# Exit: 0 analyzed (violations and not-measurable files are data, not failure), 2 bad usage, 3 Lizard unavailable.
 set -uo pipefail
 
 ccn=10 nloc=60 args=5 all=0 full=0 base="" paths=()
@@ -23,7 +26,7 @@ while [ $# -gt 0 ]; do
     --base) [ $# -ge 2 ] || { echo "missing value for --base" >&2; exit 2; }; base="$2"; shift 2 ;;
     --all)  all=1; shift ;;
     --full) full=1; shift ;;
-    -h|--help) sed -n 2,15p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,19p "$0"; exit 0 ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
     *) paths+=("$1"); shift ;;
   esac
@@ -99,18 +102,71 @@ for p in "${paths[@]}"; do
   lizard_paths+=("$(python3 -I -c 'import os,sys; print(os.path.relpath(os.path.abspath(sys.argv[1]), sys.argv[2]))' "$p" "$root")")
 done
 read -r -a cmd_parts <<< "$cmd"
+if ! "${cmd_parts[@]}" --version >/dev/null 2>&1; then
+  echo "lizard failed to run: ${cmd}" >&2
+  exit 3
+fi
+# Lizard 1.24.2 and 1.24.3 crash (IndexError in the JavaScript/TypeScript binding tracker) on valid TS/TSX.
+# Fixed in 1.25.1. The per-file isolation below keeps a crash from sinking the run either way.
+lz_version="$("${cmd_parts[@]}" --version 2>/dev/null | head -n 1)"
+case "$lz_version" in
+  1.24.2|1.24.3)
+    echo "warning: Lizard $lz_version crashes on some TypeScript files (fixed in 1.25.1); upgrade with ./install.sh --tool lizard" >&2
+    if [ "${COMPLEXITY_NO_FETCH:-0}" != 1 ] && command -v uvx >/dev/null 2>&1; then
+      cmd_parts=(uvx --from lizard==1.25.1 lizard)
+    fi ;;
+esac
+
 lizard_out="$(mktemp)"
 lizard_err="$(mktemp)"
-trap 'rm -f "$lizard_out" "$lizard_err"' EXIT
-if (cd "$root" && "${cmd_parts[@]}" --csv \
-  -x '*/node_modules/*' -x '*/vendor/*' -x '*/dist/*' -x '*/build/*' -x '*/.git/*' -x '*/target/*' \
-  -x '*/__pycache__/*' -x '*.min.js' -x '*/.venv/*' "${lizard_paths[@]}") >"$lizard_out" 2>"$lizard_err"; then
-  :
+lizard_try="$(mktemp)"
+lizard_fail="$(mktemp)"
+trap 'rm -f "$lizard_out" "$lizard_err" "$lizard_try" "$lizard_fail"' EXIT
+
+to_cmd=()
+if command -v timeout >/dev/null 2>&1; then to_cmd=(timeout); elif command -v gtimeout >/dev/null 2>&1; then to_cmd=(gtimeout); fi
+batch_timeout="${COMPLEXITY_TIMEOUT:-600}"
+file_timeout="${COMPLEXITY_FILE_TIMEOUT:-60}"
+
+# run_lizard SECONDS PATH...: CSV goes to $lizard_try, stderr to $lizard_err.
+run_lizard() {
+  local secs="$1"; shift
+  local t=()
+  [ ${#to_cmd[@]} -gt 0 ] && t=("${to_cmd[0]}" "$secs")
+  (cd "$root" && ${t[@]+"${t[@]}"} "${cmd_parts[@]}" --csv \
+    -x '*/node_modules/*' -x '*/vendor/*' -x '*/dist/*' -x '*/build/*' -x '*/.git/*' -x '*/target/*' \
+    -x '*/__pycache__/*' -x '*.min.js' -x '*/.venv/*' "$@") >"$lizard_try" 2>"$lizard_err"
+}
+
+# measure PATH...: bisect a failing group down to the single files Lizard cannot handle.
+# Records each as "not measurable (tool error: ...)" in $lizard_fail and keeps measuring the rest.
+measure() {
+  run_lizard "$file_timeout" "$@"
+  local status=$?
+  if [ $status -eq 0 ]; then cat "$lizard_try" >>"$lizard_out"; return; fi
+  if [ $# -eq 1 ]; then
+    local reason
+    if [ $status -eq 124 ]; then reason="timeout after ${file_timeout}s"
+    else reason="$(grep -v '^[[:space:]]*$' "$lizard_err" | tail -n 1 | cut -c1-160)"; fi
+    printf '%s\t%s\n' "$1" "${reason:-exit $status}" >>"$lizard_fail"
+    return
+  fi
+  local half=$(( $# / 2 ))
+  measure "${@:1:half}"
+  measure "${@:half+1}"
+}
+
+# Fast path: one batch run. Only a failure triggers file-by-file isolation.
+if run_lizard "$batch_timeout" "${lizard_paths[@]}"; then
+  cat "$lizard_try" >"$lizard_out"
 else
-  status=$?
-  cat "$lizard_err" >&2
-  echo "lizard failed (exit $status)" >&2
-  exit 3
+  files=()
+  while IFS= read -r -d '' f; do files+=("$f"); done < <(cd "$root" && find "${lizard_paths[@]}" -type f \
+    -not -path '*/node_modules/*' -not -path '*/vendor/*' -not -path '*/dist/*' -not -path '*/build/*' \
+    -not -path '*/.git/*' -not -path '*/target/*' -not -path '*/__pycache__/*' -not -name '*.min.js' \
+    -not -path '*/.venv/*' -print0 2>/dev/null)
+  echo "warning: Lizard failed on the batch run; measuring files one at a time" >&2
+  [ ${#files[@]} -gt 0 ] && measure "${files[@]}"
 fi
 
 # CSV columns: NLOC,CCN,token,PARAM,length,location,file,function,long_name,start,end
@@ -132,3 +188,9 @@ print("CCN\tNLOC\tPARAMS\tFUNCTION\tLOCATION\tFLAGS")
 for x in rows: print("\t".join(map(str, x)))
 print(f"# {len(rows)} function(s) listed; limits CCN>{ccn_l} NLOC>{nloc_l} ARGS>{args_l}", file=sys.stderr)
 ' "$ccn" "$nloc" "$args" "$all" "$root" < "$lizard_out"
+if [ -s "$lizard_fail" ]; then
+  while IFS=$'\t' read -r f reason; do
+    echo "# not measurable (tool error: $reason): ${f#./}"
+  done <"$lizard_fail"
+  echo "# $(wc -l <"$lizard_fail" | tr -d ' ') file(s) not measurable; record each in the report and continue" >&2
+fi
