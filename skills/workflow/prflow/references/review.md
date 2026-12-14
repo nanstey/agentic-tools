@@ -24,8 +24,8 @@ the candidate verifier, and the advisory validator as separate foreground
 `Agent` children, never `skip` depth, and at least `standard` unless a later
 head's delta over its own earlier complete review is trivial. The reviewer must
 not do a row's work itself. A measuring-tool crash or timeout on a single file does not
-count: the reviewer records the file as `not measurable (tool error: ...)`, the packet states that limit, and the
-review is posted. If a row or the verifier still cannot run after one
+count: the reviewer records the file as `not measurable (tool error: ...)`, the packet states that limit, and,
+provided every required row and the verifier finish, the review is posted with it. If a row or the verifier still cannot run after one
 corrected retry, the `pr` skill's packet is `incomplete`: nothing is posted
 (`pr review post` refuses it), and the reviewer's reply starts `REVIEW INCOMPLETE:`.
 The dispatch then follows the normal ladder (nudge, stale, fresh session,

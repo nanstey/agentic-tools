@@ -34,6 +34,7 @@ for f in "${expanded[@]}"; do
 done
 STUB
 chmod +x "$tmp/bin/lizard"
+export COMPLEXITY_FILE_TIMEOUT=1
 cd "$tmp/proj"
 git init -q
 mkdir src
@@ -63,6 +64,12 @@ echo CRASH > src/bad.ts
 out="$(PATH="$tmp/bin:$PATH" COMPLEXITY_NO_FETCH=1 bash "$SCRIPT" --full --all src 2>/dev/null)" || fail "symlink run exited $?"
 grep -q 'src/link.ts:1' <<<"$out" || fail "symlinked file was dropped: $out"
 rm -f src/link.ts
+
+# A tab and a newline in a file name must not corrupt the record or the count.
+printf 'CRASH\n' > "$(printf 'src/we\tird.ts')"
+out="$(PATH="$tmp/bin:$PATH" COMPLEXITY_NO_FETCH=1 bash "$SCRIPT" --full --all src 2>"$tmp/err")" || fail "tab-name run exited $?"
+grep -q 'tool error: IndexError: list index out of range): src/we?ird.ts$' <<<"$out" || fail "tab name mangled: $out"
+rm -f src/we*ird.ts
 
 # All files measurable: no not-measurable lines.
 rm src/bad.ts src/bad2.tsx src/slow.ts

@@ -151,9 +151,10 @@ measure() {
   if [ $status -eq 0 ]; then cat "$lizard_try" >>"$lizard_out"; return; fi
   if [ $# -eq 1 ]; then
     local reason
-    if [ $status -eq 124 ]; then reason="timeout after ${file_timeout}s"
+    if [ $status -eq 124 ] || [ $status -eq 137 ]; then reason="timeout after ${file_timeout}s"
     else reason="$(grep -v '^[[:space:]]*$' "$lizard_err" | tail -n 1 | cut -c1-160)"; fi
-    printf '%s\t%s\n' "$1" "${reason:-exit $status}" >>"$lizard_fail"
+    reason="${reason//$'\n'/ }"
+    printf '%s\0%s\0' "$1" "${reason:-exit $status}" >>"$lizard_fail"
     return
   fi
   local half=$(( $# / 2 ))
@@ -195,9 +196,12 @@ print(f"# {len(rows)} function(s) listed; limits CCN>{ccn_l} NLOC>{nloc_l} ARGS>
 ' "$ccn" "$nloc" "$args" "$all" "$root" < "$lizard_out"
 fmt_status=$?
 if [ -s "$lizard_fail" ]; then
-  while IFS=$'\t' read -r f reason; do
+  n_fail=0
+  while IFS= read -r -d '' f && IFS= read -r -d '' reason; do
+    n_fail=$((n_fail + 1))
+    f="${f//$'\n'/?}"; f="${f//$'\t'/?}"
     echo "# not measurable (tool error: $reason): ${f#./}"
   done <"$lizard_fail"
-  echo "# $(wc -l <"$lizard_fail" | tr -d ' ') file(s) not measurable; record each in the report and continue" >&2
+  echo "# $n_fail file(s) not measurable; record each in the report and continue" >&2
 fi
 exit "$fmt_status"
