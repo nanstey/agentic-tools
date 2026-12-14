@@ -30,6 +30,8 @@ jobs:
             run: bash install/tests/quality.test.sh
           - name: agent drift
             run: bash install/tests/agent-drift.test.sh
+          - name: complexity isolation
+            run: bash install/tests/complexity.test.sh
           - name: skill links
             run: bash install/tests/skill-links.test.sh
           - name: pi package patches

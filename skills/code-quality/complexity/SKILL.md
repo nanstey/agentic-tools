@@ -21,7 +21,8 @@ Invoke directly with `/complexity`. Other skills also call it: `build` once as a
    - `--all` lists every function, not only violations.
    It analyzes whole files, so a changed file can list functions you did not touch. Check each against your diff.
    It prints a TSV, worst first. By default only violating functions appear, and `--all` lists every function. Columns: `CCN NLOC PARAMS FUNCTION LOCATION FLAGS`.
-2. **If exit code is 3**, Lizard is missing or failed to run. The script resolves `lizard`, `python3 -I -m lizard`, `uvx lizard`, then `pipx run lizard`. `uvx` and `pipx run` download an unpinned package. Set `COMPLEXITY_NO_FETCH=1` to forbid that. Run `./install.sh --tool lizard` from the repo root, or `uv tool install lizard` / `pipx install lizard`. Do not hand-count complexity.
+2. **If exit code is 3**, Lizard is missing or cannot run at all. The script resolves `lizard`, `python3 -I -m lizard`, `uvx lizard`, then `pipx run lizard`. `uvx` and `pipx run` download an unpinned package. Set `COMPLEXITY_NO_FETCH=1` to forbid that. Run `./install.sh --tool lizard` from the repo root, or `uv tool install 'lizard>=1.25.1'` / `pipx install 'lizard>=1.25.1'`. Do not hand-count complexity.
+   A Lizard crash or timeout on one file is not exit 3. The script isolates the file, keeps measuring the rest, exits 0, and prints a trailing stdout line `# not measurable (tool error: <reason>): <path>` per file (`COMPLEXITY_FILE_TIMEOUT`, default 60s, bounds each isolation run). Report each as `not measurable (tool error: <reason>)` and do not hand-count it. Never treat it as a failed run.
 3. **Judge each flagged function** against the thresholds below. Read the function before deciding.
 4. **Act.** When called directly, and if you wrote or changed the function and it is over the red line, simplify it now (see `refactor`, goal `simplify` or `extract`). Otherwise, or in a report-only caller such as `build`, report it. Never refactor unrelated code only because it scores high.
 5. **Re-measure** after a change. Report before and after numbers.
@@ -47,9 +48,10 @@ The script flags values over `--ccn 10`, `--nloc 60`, `--args 5`. Honor a reposi
 
 ## Output
 
-Lead with the verdict: `refactor`, `review`, or `ok`. Then list each flagged function with its numbers, location, cause, and chosen action. Include the command used and the limits applied. Name any file Lizard did not analyze.
+Lead with the verdict: `refactor`, `review`, or `ok`. Then list each flagged function with its numbers, location, cause, and chosen action. Include the command used and the limits applied. Name every file Lizard did not analyze, each as `not measurable (tool error: <reason>)` from the script's trailing lines. State that the limit applies to those files only.
 
 ## Notes
 
+- Lizard 1.24.2 and 1.24.3 crash with `IndexError` (in `javascript_bindings.py`) on valid TypeScript, for example a `(key in OBJ)` guard followed by a template literal containing a call. Fixed upstream in 1.25.1. The script warns on those versions and, when fetching is allowed, runs a pinned `uvx --from lizard==1.25.1`. `./install.sh --tool lizard` upgrades to 1.25.1 or newer.
 - CCN counts decision points per function: `if`, loops, `case`, `catch`, `&&`, `||`, ternary. Lizard approximates this from tokens without a full parse, so it works on partial or broken code and across languages.
 - Lizard also supports `-Eduplicate` (duplicate code) and `-Ens` (nested structures) for deeper checks. Run it directly for those.
