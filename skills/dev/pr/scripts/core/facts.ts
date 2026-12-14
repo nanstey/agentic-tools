@@ -20,7 +20,8 @@ async function localCommitFacts(pr: Snapshot, runner: CommandRunner): Promise<{ 
   const branch = await invoke(runner, "git", ["branch", "--show-current"], { cwd: root });
   if (branch !== pr.headRefName) return { unpushed: false, dirty: false };
   const git = async (args: string[]) => runner("git", args, process.env, root);
-  const upstream = await git(["rev-list", "--count", "@{u}..HEAD"]);
+  // A fork PR's head repository may differ from the tracked upstream, so count against the authoritative PR head.
+  const upstream = pr.fork ? await git(["rev-list", "--count", `${pr.headRefOid}..HEAD`]) : await git(["rev-list", "--count", "@{u}..HEAD"]);
   if (!upstream.ok && !/no upstream|unknown revision|ambiguous argument/i.test(upstream.stderr)) return blocked("local commit facts", upstream.stderr || "git query failed", "complete local/upstream commit state");
   const localStatus = await git(["status", "--porcelain"]);
   if (!localStatus.ok) return blocked("local commit facts", localStatus.stderr || "git status failed", "complete working-tree state");

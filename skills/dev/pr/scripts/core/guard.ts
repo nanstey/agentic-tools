@@ -11,7 +11,7 @@ export async function guard(pr: Snapshot, runner: CommandRunner, allowAhead = fa
   if (invalidGuardState(pr, branch, status, headMatches)) blocked("working tree guard", `owner=${pr.owner}, fork=${pr.fork}, branch=${branch}, HEAD=${head}, dirty=${Boolean(status)}`, "own PR head on a clean matching checkout");
   return { guard: "passed", pr: pr.url };
 }
-async function verifyFork(pr: Snapshot, runner: CommandRunner): Promise<string> {
+export async function verifyFork(pr: Snapshot, runner: CommandRunner): Promise<string> {
   if (pr.owner !== "own") return blocked("fork ownership", "PR author is not the active user", "an own PR in the active user's fork");
   const login = await invoke(runner, "gh", ["api", "user", "--jq", ".login"]);
   const data = parseJson(await invoke(runner, "gh", ["api", `repos/${pr.repo}/pulls/${pr.number}`]), isRecord, "PR head repository");
@@ -25,11 +25,11 @@ async function verifyFork(pr: Snapshot, runner: CommandRunner): Promise<string> 
     return blocked("fork permission", "head repository or write access not confirmed", "write permission on the PR head repository");
   return repo.full_name;
 }
-async function verifyForkPush(pr: Snapshot, args: string[], runner: CommandRunner): Promise<void> {
+export async function verifyForkPush(pr: Snapshot, args: string[], runner: CommandRunner): Promise<void> {
   const repo = await verifyFork(pr, runner);
   const flags = args.filter((arg) => arg.startsWith("-"));
   const positional = args.filter((arg) => !arg.startsWith("-"));
-  if (flags.some((flag) => flag !== "--force-with-lease" && flag !== `--force-with-lease=refs/heads/${pr.headRefName}:${pr.headRefOid}`) || flags.length > 1 || positional.length !== 2 || !/^[A-Za-z0-9._-]+$/.test(positional[0]!) || ![pr.headRefName, `HEAD:refs/heads/${pr.headRefName}`].includes(positional[1]!))
+  if (flags.some((flag) => flag !== `--force-with-lease=refs/heads/${pr.headRefName}:${pr.headRefOid}`) || flags.length > 1 || positional.length !== 2 || !/^[A-Za-z0-9._-]+$/.test(positional[0]!) || ![pr.headRefName, `HEAD:refs/heads/${pr.headRefName}`].includes(positional[1]!))
     return blocked("fork push destination", "explicit remote and matching head branch required", "remote and PR head refspec only");
   const root = await targetRoot(runner);
   const url = await invoke(runner, "git", ["remote", "get-url", "--push", "--all", positional[0]!], { cwd: root });
@@ -89,7 +89,7 @@ export async function push(pr: Snapshot | null, runId: string, args: string[], r
   validateForceSyntax(args);
   const target = pushTarget(args);
   await protectPushTarget(pr, target, runner);
-  const result = await invoke(runner, "git", ["push", ...args.filter((arg) => arg !== "--run" && arg !== runId)], { cwd: await targetRoot(runner) });
+  const result = await invoke(runner, "git", ["push", ...(pr?.fork ? ["--no-follow-tags"] : []), ...args.filter((arg) => arg !== "--run" && arg !== runId)], { cwd: await targetRoot(runner) });
   if (pr) { const fresh = await refresh(pr, runner); if (fresh.headRefOid === pr.headRefOid) blocked("push verification", "PR head did not advance", "updated authoritative PR head"); }
   return { pushed: result };
 }

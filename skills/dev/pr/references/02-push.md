@@ -12,7 +12,7 @@ Publish one validated change batch to its existing PR. See [policy](_policy.md#d
 2. If publication is deferred, return the batch without committing or pushing.
 3. Before any push path, including after rebase, restack, or stack changes, ensure the PR is draft or `drafted_for_changes` is recorded for this run. Run `pr draft [target] --run <id>` when needed.
 4. Commit the validated logical group with finding IDs in the commit message. Do not create an empty commit or include unrelated changes.
-5. Publish only that batch with `pr push [target] --run <id> [--force-with-lease]`.
+5. Publish only that batch with `pr push [target] --run <id> [--force-with-lease]`. For an own-fork PR, pass the remote and head refspec, `pr push [target] --run <id> <remote> HEAD:refs/heads/<head-branch>`; the remote's push URL must be the PR head repository. A fork force push must use the explicit lease `--force-with-lease=refs/heads/<head-branch>:<verified-head-sha>`; the push adds `--no-follow-tags`.
 6. Re-resolve with `pr snapshot [target]`; run `/pr description` once for a new head.
 
 ## Output

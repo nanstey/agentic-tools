@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { guard } from "../scripts/core/guard.ts";
+import { guard, verifyForkPush } from "../scripts/core/guard.ts";
 import type { Snapshot } from "../scripts/core/resolve.ts";
 import type { CommandRunner } from "../scripts/core/runner.ts";
 
@@ -79,4 +79,18 @@ test("guard refuses a fork PR whose head repository is not the active user's or 
   await assert.rejects(guard(forkPr, forkRunner({ owner: "someone" })), /blocked: fork ownership/);
   await assert.rejects(guard(forkPr, forkRunner({ permission: "READ" })), /blocked: fork permission/);
   await assert.rejects(guard({ ...forkPr, owner: "fork" } as unknown as Snapshot, forkRunner()), /blocked: fork ownership/);
+});
+
+test("fork push requires the explicit remote, head refspec, exact lease, and a matching push URL", async () => {
+  const runner = (url: string): CommandRunner => async (command, args) => {
+    if (command === "gh" || args[0] === "branch" || args[0] === "status") return forkRunner()(command, args, {}, "");
+    if (args[0] === "remote") return ok(url);
+    return gitRunner("aaa", true)(command, args, {}, "");
+  };
+  const fork = { ...forkPr, headRefName: "feat/x", headRefOid: "aaa" } as unknown as Snapshot;
+  await verifyForkPush(fork, ["origin", "HEAD:refs/heads/feat/x"], runner("git@github.com:me/r.git"));
+  await verifyForkPush(fork, ["--force-with-lease=refs/heads/feat/x:aaa", "origin", "feat/x"], runner("git@github.com:me/r.git"));
+  await assert.rejects(verifyForkPush(fork, ["--force-with-lease", "origin", "feat/x"], runner("git@github.com:me/r.git")), /blocked: fork push destination/);
+  await assert.rejects(verifyForkPush(fork, [], runner("git@github.com:me/r.git")), /blocked: fork push destination/);
+  await assert.rejects(verifyForkPush(fork, ["origin", "feat/x"], runner("git@github.com:other/r.git")), /blocked: fork push destination/);
 });
