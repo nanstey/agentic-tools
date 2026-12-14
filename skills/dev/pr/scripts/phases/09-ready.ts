@@ -3,6 +3,7 @@ import { summarizeChecks } from "../../../../../lib/pr/facts.ts";
 import { lifecycleFacts } from "../core/facts.ts";
 import { identityOf, statePath, getRun, changeRun } from "../core/run.ts";
 import { blocked, invoke, type CommandRunner } from "../core/runner.ts";
+import { verifyFork } from "../core/guard.ts";
 import { policyHash, refresh, type Snapshot } from "../core/resolve.ts";
 import { nextPhase } from "../core/lifecycle.ts";
 import { judgmentInputs, option } from "../cli/args.ts";
@@ -10,7 +11,7 @@ import { judgmentInputs, option } from "../cli/args.ts";
 export async function restoreReady(pr: Snapshot, runId: string, args: string[], runner: CommandRunner): Promise<{ restored: true; head: string }> {
   const run = getRun(pr, runId);
   if (!run.drafted_for_changes) blocked("ready restoration", "this run did not draft the PR", "a run that recorded drafted_for_changes");
-  if (pr.owner !== "own" || pr.fork) blocked("ready restoration", `owner=${pr.owner}`, "an own PR");
+  if (pr.owner !== "own") blocked("ready restoration", `owner=${pr.owner}`, "an own PR");
   if (!pr.isDraft) blocked("ready restoration", "PR is not draft", "a draft PR created by this run");
 
   const policy = await policyHash(pr.headRefOid, runner);
@@ -43,6 +44,7 @@ export async function restoreReady(pr: Snapshot, runId: string, args: string[], 
   }
 
   if (proof) changeRun(pr, runId, (current) => { current.policyProof = proof; });
+  if (pr.fork) await verifyFork(pr, runner);
   await invoke(runner, "gh", ["pr", "ready", String(pr.number), "--repo", pr.repo], { write: "convert-ready" });
   const confirmed = await refresh(pr, runner);
   if (confirmed.isDraft || confirmed.headRefOid !== pr.headRefOid || confirmed.baseRefOid !== pr.baseRefOid) blocked("ready restoration verification", "ready state or base/head identity did not confirm", "ready PR at the unchanged base and head");

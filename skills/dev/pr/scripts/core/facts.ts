@@ -15,12 +15,13 @@ export function localHeadUnavailable(error: unknown): boolean {
   return /^blocked: git repository root/.test(error.message) || /^blocked: git API — .*(?:not a tree object|not a valid object name|bad object|could not get object info)/i.test(error.message);
 }
 async function localCommitFacts(pr: Snapshot, runner: CommandRunner): Promise<{ unpushed: boolean; dirty: boolean }> {
-  if (pr.owner !== "own" || pr.fork) return { unpushed: false, dirty: false };
+  if (pr.owner !== "own") return { unpushed: false, dirty: false };
   const root = await targetRoot(runner);
   const branch = await invoke(runner, "git", ["branch", "--show-current"], { cwd: root });
   if (branch !== pr.headRefName) return { unpushed: false, dirty: false };
   const git = async (args: string[]) => runner("git", args, process.env, root);
-  const upstream = await git(["rev-list", "--count", "@{u}..HEAD"]);
+  // A fork PR's head repository may differ from the tracked upstream, so count against the authoritative PR head.
+  const upstream = pr.fork ? await git(["rev-list", "--count", `${pr.headRefOid}..HEAD`]) : await git(["rev-list", "--count", "@{u}..HEAD"]);
   if (!upstream.ok && !/no upstream|unknown revision|ambiguous argument/i.test(upstream.stderr)) return blocked("local commit facts", upstream.stderr || "git query failed", "complete local/upstream commit state");
   const localStatus = await git(["status", "--porcelain"]);
   if (!localStatus.ok) return blocked("local commit facts", localStatus.stderr || "git status failed", "complete working-tree state");

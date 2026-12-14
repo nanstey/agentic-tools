@@ -109,6 +109,19 @@ test("restore-ready requires and records policy proof when no checks are observe
   assert.ok(calls.some((call) => call[0] === "gh" && call[1] === "pr" && call[2] === "ready"));
 });
 
+test("restore-ready verifies fork ownership before marking an own fork PR ready", async () => {
+  const { runner: baseRunner } = fixture();
+  const target = { ...pr(), isDraft: true, fork: true, body: `## Summary\nFeature\n## Changes\nUpdated\n## Testing\nPassed\n## Evidence\nhead: ${head}` } as Snapshot;
+  const run = startRun(target, "lifecycle", null, false, clock);
+  changeRun(target, run.id, (current) => { current.drafted_for_changes = true; });
+  const policy = await policyHash(head, baseRunner);
+  putPrPacket(statePath(target), identityOf(target), { base, head, policy, depth: "standard", reason: "regression", verdict: "clean", findings: [], coverage: [], storedAt: new Date().toISOString() });
+  const calls: string[][] = [];
+  const runner: CommandRunner = async (command, args, env, cwd) => { calls.push([command, ...args]); return baseRunner(command, args, env, cwd); };
+  await assert.rejects(() => restoreReady(target, run.id, ["--policy-proof", "no required checks", "--judged", "description-staleness=pass", "--judged", "ui-evidence=pass", "--judged", "claims-verification-evidence=pass"], runner), /fork ownership/);
+  assert.ok(!calls.some((call) => call[0] === "gh" && call[1] === "pr" && call[2] === "ready"));
+});
+
 test("restore-ready honors only the current run's matching body override", async () => {
   const { runner: baseRunner } = fixture();
   const target = { ...pr(), isDraft: true, body: `Custom body\n## Evidence\nhead: ${head}` } as Snapshot;
