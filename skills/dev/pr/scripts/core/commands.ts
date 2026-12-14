@@ -96,7 +96,7 @@ function rerequestSkips(args: string[]): Record<string, string> {
 // A run that answered review feedback must leave each answered reviewer with a pending request, or an explicit skip reason.
 async function reviewerRequestGate(pr: PrSnapshot, run: ReturnType<typeof getRun>, args: string[], runner: CommandRunner, rerequest: Rerequest): Promise<Record<string, unknown>> {
   const skips = rerequestSkips(args);
-  if (pr.owner !== "own" || pr.fork) return {};
+  if (pr.owner !== "own") return {};
   const { requested = [] } = await rerequest(pr, runner, true) as { requested?: string[] };
   const awaiting = requested.filter((login) => !(login in skips));
   const mode = run.force ? "force" : modeValue(run.mode ?? undefined);

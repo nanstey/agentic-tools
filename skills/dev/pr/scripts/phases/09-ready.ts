@@ -10,7 +10,7 @@ import { judgmentInputs, option } from "../cli/args.ts";
 export async function restoreReady(pr: Snapshot, runId: string, args: string[], runner: CommandRunner): Promise<{ restored: true; head: string }> {
   const run = getRun(pr, runId);
   if (!run.drafted_for_changes) blocked("ready restoration", "this run did not draft the PR", "a run that recorded drafted_for_changes");
-  if (pr.owner !== "own" || pr.fork) blocked("ready restoration", `owner=${pr.owner}`, "an own PR");
+  if (pr.owner !== "own") blocked("ready restoration", `owner=${pr.owner}`, "an own PR");
   if (!pr.isDraft) blocked("ready restoration", "PR is not draft", "a draft PR created by this run");
 
   const policy = await policyHash(pr.headRefOid, runner);

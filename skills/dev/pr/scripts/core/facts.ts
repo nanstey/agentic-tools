@@ -15,7 +15,7 @@ export function localHeadUnavailable(error: unknown): boolean {
   return /^blocked: git repository root/.test(error.message) || /^blocked: git API — .*(?:not a tree object|not a valid object name|bad object|could not get object info)/i.test(error.message);
 }
 async function localCommitFacts(pr: Snapshot, runner: CommandRunner): Promise<{ unpushed: boolean; dirty: boolean }> {
-  if (pr.owner !== "own" || pr.fork) return { unpushed: false, dirty: false };
+  if (pr.owner !== "own") return { unpushed: false, dirty: false };
   const root = await targetRoot(runner);
   const branch = await invoke(runner, "git", ["branch", "--show-current"], { cwd: root });
   if (branch !== pr.headRefName) return { unpushed: false, dirty: false };

@@ -59,3 +59,24 @@ test("checks wait --required stops at the next flag, so --timeout is not a check
   const args = ["wait", "208", "--required", "installer", "pi package patches", "--timeout", "15m"];
   assert.deepEqual(list(args, "--required"), ["installer", "pi package patches"]);
 });
+
+function forkRunner(options: { login?: string; owner?: string; permission?: string } = {}): CommandRunner {
+  const { login = "me", owner = "me", permission = "WRITE" } = options;
+  return async (command, args) => {
+    if (command === "gh" && args[0] === "api" && args[1] === "user") return ok(login);
+    if (command === "gh" && args[0] === "api") return ok(JSON.stringify({ head: { ref: "feat/x", sha: "aaa", repo: { full_name: `${owner}/r`, owner: { login: owner } } } }));
+    if (command === "gh" && args[0] === "repo") return ok(JSON.stringify({ nameWithOwner: `${owner}/r`, viewerPermission: permission }));
+    return gitRunner("aaa", true)(command, args, {}, "");
+  };
+}
+const forkPr = { ...pr, fork: true, author: "me" } as unknown as Snapshot;
+
+test("guard accepts an own PR from the active user's writable fork", async () => {
+  assert.deepEqual(await guard(forkPr, forkRunner()), { guard: "passed", pr: pr.url });
+});
+
+test("guard refuses a fork PR whose head repository is not the active user's or lacks write access", async () => {
+  await assert.rejects(guard(forkPr, forkRunner({ owner: "someone" })), /blocked: fork ownership/);
+  await assert.rejects(guard(forkPr, forkRunner({ permission: "READ" })), /blocked: fork permission/);
+  await assert.rejects(guard({ ...forkPr, owner: "fork" } as unknown as Snapshot, forkRunner()), /blocked: fork ownership/);
+});
