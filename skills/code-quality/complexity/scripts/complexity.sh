@@ -99,7 +99,9 @@ fi
 # Run from the repository root so exclusion globs apply only to paths inside it.
 lizard_paths=()
 for p in "${paths[@]}"; do
-  lizard_paths+=("$(python3 -I -c 'import os,sys; print(os.path.relpath(os.path.abspath(sys.argv[1]), sys.argv[2]))' "$p" "$root")")
+  rel="$(python3 -I -c 'import os,sys; print(os.path.relpath(os.path.abspath(sys.argv[1]), sys.argv[2]))' "$p" "$root")"
+  case "$rel" in -*) rel="./$rel" ;; esac # a leading dash would parse as an option
+  lizard_paths+=("$rel")
 done
 read -r -a cmd_parts <<< "$cmd"
 if ! "${cmd_parts[@]}" --version >/dev/null 2>&1; then
@@ -113,7 +115,10 @@ case "$lz_version" in
   1.24.2|1.24.3)
     echo "warning: Lizard $lz_version crashes on some TypeScript files (fixed in 1.25.1); upgrade with ./install.sh --tool lizard" >&2
     if [ "${COMPLEXITY_NO_FETCH:-0}" != 1 ] && command -v uvx >/dev/null 2>&1; then
-      cmd_parts=(uvx --from lizard==1.25.1 lizard)
+      # Switch only when the pinned build actually runs (it may be offline); else keep the local one.
+      if uvx --from lizard==1.25.1 lizard --version >/dev/null 2>&1; then
+        cmd_parts=(uvx --from lizard==1.25.1 lizard)
+      fi
     fi ;;
 esac
 

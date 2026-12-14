@@ -50,6 +50,13 @@ grep -q '^# not measurable (tool error: IndexError: list index out of range): sr
 grep -q '^# not measurable (tool error: timeout after 1s): src/slow.ts$' <<<"$out" || fail "missing timeout record"
 grep -q "3 file(s) not measurable" "$tmp/err" || fail "missing stderr summary"
 
+# A crash on an untracked root-level file whose name starts with a dash must still be isolated.
+git add -A >/dev/null; git -c user.email=t@t -c user.name=t commit -qm base
+echo CRASH > ./-dash.ts
+out="$(PATH="$tmp/bin:$PATH" COMPLEXITY_NO_FETCH=1 bash "$SCRIPT" 2>/dev/null)" || fail "dash-file run exited $?"
+grep -q '^# not measurable (tool error: IndexError: list index out of range): -dash.ts$' <<<"$out" || fail "dash file not isolated: $out"
+rm -f ./-dash.ts
+
 # All files measurable: no not-measurable lines.
 rm src/bad.ts src/bad2.tsx src/slow.ts
 out="$(PATH="$tmp/bin:$PATH" COMPLEXITY_NO_FETCH=1 bash "$SCRIPT" --full --all src 2>/dev/null)"
