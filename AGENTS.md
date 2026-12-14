@@ -117,6 +117,33 @@ machines. Commit every Pi change here and let `install.sh` apply it:
 - Verify by restoring the pristine package files, running `install.sh` twice
   (`patched`, then `ok`), and update the `harness/pi/README.md` table.
 
+## Issue tracking (beads)
+
+Track work with [beads](https://github.com/steveyegge/beads) (`bd`, prefix `at`). Issues live in `.beads/`; `.beads/issues.jsonl` is the git-tracked export (`export.auto: true`), so issues travel with branches and PRs. Commit it with the change that touched issues. The Dolt database in `.beads/embeddeddolt/` is local and git-ignored.
+
+First use in a fresh clone or worktree: `bd bootstrap --yes` (imports `issues.jsonl`). Optionally run `bd hooks install` to point `core.hooksPath` at `.beads/hooks`; the hooks skip when `bd` is absent, so CI is unaffected. Do not run `bd init` again, and do not run `bd setup` or `bd init` agent-file generation; this repo keeps its own agent docs.
+
+```bash
+bd create "Title" -t task -p 2 -d "why and what"   # types: task bug feature epic chore
+bd ready                                           # unblocked work
+bd show <id>
+bd update <id> --claim                             # take it; or --status in_progress
+bd close <id> --reason "done in #<pr>"
+bd list --status open
+```
+
+Epics and dependencies:
+
+```bash
+bd create "Epic title" -t epic                     # returns at-xxx
+bd create "Child" -t task --parent at-xxx          # child id at-xxx.1
+bd dep add <blocked-id> <blocker-id>               # blocked-id waits on blocker-id
+bd children at-xxx                                 # list children
+bd dep tree at-xxx                                 # view the graph
+```
+
+Use `bd` instead of markdown TODO lists for multi-step work. Run `bd prime` for the full command reference.
+
 ## Things to avoid
 
 - Putting `SKILL.md` at `skills/` root.
