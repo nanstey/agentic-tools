@@ -57,6 +57,13 @@ out="$(PATH="$tmp/bin:$PATH" COMPLEXITY_NO_FETCH=1 bash "$SCRIPT" 2>/dev/null)" 
 grep -q '^# not measurable (tool error: IndexError: list index out of range): -dash.ts$' <<<"$out" || fail "dash file not isolated: $out"
 rm -f ./-dash.ts
 
+# A symlinked source file survives isolation (find must not drop it).
+ln -s a.ts src/link.ts
+echo CRASH > src/bad.ts
+out="$(PATH="$tmp/bin:$PATH" COMPLEXITY_NO_FETCH=1 bash "$SCRIPT" --full --all src 2>/dev/null)" || fail "symlink run exited $?"
+grep -q 'src/link.ts:1' <<<"$out" || fail "symlinked file was dropped: $out"
+rm -f src/link.ts
+
 # All files measurable: no not-measurable lines.
 rm src/bad.ts src/bad2.tsx src/slow.ts
 out="$(PATH="$tmp/bin:$PATH" COMPLEXITY_NO_FETCH=1 bash "$SCRIPT" --full --all src 2>/dev/null)"

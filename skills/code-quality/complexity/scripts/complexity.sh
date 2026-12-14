@@ -137,7 +137,7 @@ file_timeout="${COMPLEXITY_FILE_TIMEOUT:-60}"
 run_lizard() {
   local secs="$1"; shift
   local t=()
-  [ ${#to_cmd[@]} -gt 0 ] && t=("${to_cmd[0]}" "$secs")
+  [ ${#to_cmd[@]} -gt 0 ] && t=("${to_cmd[0]}" -k 5 "$secs")
   (cd "$root" && ${t[@]+"${t[@]}"} "${cmd_parts[@]}" --csv \
     -x '*/node_modules/*' -x '*/vendor/*' -x '*/dist/*' -x '*/build/*' -x '*/.git/*' -x '*/target/*' \
     -x '*/__pycache__/*' -x '*.min.js' -x '*/.venv/*' "$@") >"$lizard_try" 2>"$lizard_err"
@@ -166,7 +166,7 @@ if run_lizard "$batch_timeout" "${lizard_paths[@]}"; then
   cat "$lizard_try" >"$lizard_out"
 else
   files=()
-  while IFS= read -r -d '' f; do files+=("$f"); done < <(cd "$root" && find "${lizard_paths[@]}" -type f \
+  while IFS= read -r -d '' f; do files+=("$f"); done < <(cd "$root" && find "${lizard_paths[@]}" \( -type f -o -type l \) \
     -not -path '*/node_modules/*' -not -path '*/vendor/*' -not -path '*/dist/*' -not -path '*/build/*' \
     -not -path '*/.git/*' -not -path '*/target/*' -not -path '*/__pycache__/*' -not -name '*.min.js' \
     -not -path '*/.venv/*' -print0 2>/dev/null)
@@ -193,9 +193,11 @@ print("CCN\tNLOC\tPARAMS\tFUNCTION\tLOCATION\tFLAGS")
 for x in rows: print("\t".join(map(str, x)))
 print(f"# {len(rows)} function(s) listed; limits CCN>{ccn_l} NLOC>{nloc_l} ARGS>{args_l}", file=sys.stderr)
 ' "$ccn" "$nloc" "$args" "$all" "$root" < "$lizard_out"
+fmt_status=$?
 if [ -s "$lizard_fail" ]; then
   while IFS=$'\t' read -r f reason; do
     echo "# not measurable (tool error: $reason): ${f#./}"
   done <"$lizard_fail"
   echo "# $(wc -l <"$lizard_fail" | tr -d ' ') file(s) not measurable; record each in the report and continue" >&2
 fi
+exit "$fmt_status"
