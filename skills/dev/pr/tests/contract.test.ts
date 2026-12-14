@@ -168,6 +168,32 @@ test("check inventory accepts unprotected branches and reruns cancelled Actions 
   assert.ok(!rerun.includes("--failed"));
 });
 
+test("inventory marks only plan-limited policy endpoints unavailable", async () => {
+  const plan = "HTTP 403 Upgrade to GitHub Pro or make this repository public to enable this feature";
+  for (const unavailable of [["protection"], ["rulesets"], ["protection", "rulesets"]] as const) {
+    const runner: CommandRunner = async (_command, args) => {
+      const endpoint = args[1]?.includes("/branches/") ? "protection" : args[1]?.includes("/rulesets") ? "rulesets" : "workflows";
+      return (unavailable as readonly string[]).includes(endpoint)
+        ? { ok: false, stdout: "", stderr: plan }
+        : { ok: true, stdout: endpoint === "protection" ? "{}" : "[]", stderr: "" };
+    };
+    const result = await inventory(pr(), runner) as Record<string, unknown>;
+    assert.deepEqual(result.unavailable, unavailable);
+    if ((unavailable as readonly string[]).includes("protection")) assert.equal(result.protection, null);
+    if ((unavailable as readonly string[]).includes("rulesets")) assert.deepEqual(result.rulesets, []);
+  }
+  for (const endpoint of ["protection", "rulesets"]) {
+    for (const stderr of ["HTTP 403 rate limit exceeded", "HTTP 403 Resource not accessible by integration", "HTTP 403 not available for this integration", "HTTP 404 Upgrade to GitHub Pro"]) {
+      const runner: CommandRunner = async (_command, args) => {
+        const matches = endpoint === "protection" ? args[1]?.includes("/branches/") : args[1]?.includes("/rulesets");
+        return matches ? { ok: false, stdout: "", stderr } : { ok: true, stdout: "[]", stderr: "" };
+      };
+      if (endpoint === "protection" && stderr.startsWith("HTTP 404")) continue;
+      await assert.rejects(() => inventory(pr(), runner), /blocked: gh API/);
+    }
+  }
+});
+
 test("a cancelled required check fails immediately without polling", async () => {
   const baseRunner = fixture().runner; let sleeps = 0;
   const runner: CommandRunner = async (command, args, env, cwd, timeout) => {

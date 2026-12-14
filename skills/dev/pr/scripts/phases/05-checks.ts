@@ -19,17 +19,20 @@ function requiredState(pr: Snapshot, name: string): "passed" | "failed" | "pendi
 }
 export async function inventory(pr: Snapshot, runner: CommandRunner): Promise<unknown> {
   const [protection, rulesets, workflows] = await Promise.all([
-    branchProtection(pr, runner),
-    invoke(runner, "gh", ["api", `repos/${pr.repo}/rulesets?per_page=100`, "--paginate", "--slurp"]).then((value) => JSON.parse(value) as unknown),
+    policyEndpoint(runner, `repos/${pr.repo}/branches/${encodeURIComponent(pr.baseRefName)}/protection`, "protection"),
+    policyEndpoint(runner, `repos/${pr.repo}/rulesets?per_page=100`, "rulesets"),
     invoke(runner, "gh", ["api", `repos/${pr.repo}/actions/workflows?per_page=100`, "--paginate", "--slurp"]).then((value) => JSON.parse(value) as unknown),
   ]);
-  return { protection, rulesets, workflows, checks: pr.checks };
+  const unavailable = (["protection", "rulesets"] as const).filter((name) => ({ protection, rulesets })[name].unavailable);
+  return { protection: protection.value, rulesets: rulesets.value, workflows, checks: pr.checks, unavailable };
 }
-async function branchProtection(pr: Snapshot, runner: CommandRunner): Promise<unknown | null> {
-  const result = await runner("gh", ["api", `repos/${pr.repo}/branches/${encodeURIComponent(pr.baseRefName)}/protection`], process.env);
-  if (!result.ok && /404|not found/i.test(result.stderr)) return null;
-  if (!result.ok) return blocked("gh API", result.stderr || "branch protection query failed", "complete branch protection data");
-  return result.stdout ? JSON.parse(result.stdout) as unknown : null;
+async function policyEndpoint(runner: CommandRunner, path: string, kind: "protection" | "rulesets"): Promise<{ value: unknown; unavailable: boolean }> {
+  const result = await runner("gh", ["api", path, ...(kind === "rulesets" ? ["--paginate", "--slurp"] : [])], process.env);
+  const planLimit = /\b403\b/.test(result.stderr) && /upgrade to github pro|make this repository public|not available for (?:your |this )?(?:current )?(?:free )?plan/i.test(result.stderr);
+  if (!result.ok && planLimit) return { value: kind === "protection" ? null : [], unavailable: true };
+  if (!result.ok && kind === "protection" && /404|not found/i.test(result.stderr)) return { value: null, unavailable: false };
+  if (!result.ok) return blocked("gh API", result.stderr || result.stdout || `${kind} query failed`, "successful command with complete data");
+  return { value: result.stdout ? JSON.parse(result.stdout) as unknown : null, unavailable: false };
 }
 export async function rerunCancelled(pr: Snapshot, runId: string, runner: CommandRunner): Promise<{ rerun: string[]; skipped: string[]; head: string }> {
   const identity = identityOf(pr); const path = statePath(pr);
