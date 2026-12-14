@@ -52,6 +52,7 @@ describe("brief templates", () => {
     assert.match(b, /start the reply with `REVIEW INCOMPLETE:`/);
     assert.match(b, /build or edit the marker/);
     assert.match(b, /refuses an incomplete packet/);
+    assert.match(b, /exact unread paths/);
   });
 
   it("hands code work to /pr without restating PR rules", () => {
