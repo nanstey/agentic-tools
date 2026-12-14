@@ -106,9 +106,12 @@ export function reconcile(
   store: Store,
   ctx: Pick<TickContext, "now" | "rails">,
   verify: (d: Dispatch) => { state: "done" | "failed"; detail: string } | null = () => null,
+  /** Dispatches to leave untouched (for example those of an ignored repo). */
+  skip: (d: Dispatch) => boolean = () => false,
 ): void {
   const { now, rails } = ctx;
   for (const d of store.openDispatches()) {
+    if (skip(d)) continue;
     const v = verify(d);
     if (v) {
       if (d.state === "planned" && v.state === "done") store.transition(d.id, "launched", now);

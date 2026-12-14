@@ -272,7 +272,7 @@ describe("classification, briefs, and board use the same judgments", () => {
 });
 
 describe("scan with triage", () => {
-  const cfg: Config = { accounts: [{ login: ME, owners: [], repos: ["Acme/widgets"] }], limit: DEFAULT_LIMIT, worktrees: false, rails: DEFAULT_RAILS, actions: DEFAULT_ACTIONS, dispatch: DEFAULT_DISPATCH, review: DEFAULT_REVIEW, taskStatuses: {}, worktreeStatus: DEFAULT_WORKTREE_STATUS };
+  const cfg: Config = { accounts: [{ login: ME, owners: [], repos: ["Acme/widgets"] }], limit: DEFAULT_LIMIT, worktrees: false, rails: DEFAULT_RAILS, actions: DEFAULT_ACTIONS, dispatch: DEFAULT_DISPATCH, review: DEFAULT_REVIEW, taskStatuses: {}, worktreeStatus: DEFAULT_WORKTREE_STATUS, ignore: [] };
   const raw = prResponse({
     decision: null,
     merge: "BLOCKED",

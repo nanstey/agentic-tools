@@ -63,6 +63,17 @@ describe("unblock", () => {
     assert.deepEqual(w.effects, []);
   });
 
+  it("leaves Blocked cards of ignored repos alone, with no events", async () => {
+    for (const conds of [["checks-pass"], null]) {
+      const w = blockedWorld(conds);
+      const s = tempStore();
+      const out = await runTick(w, s, { config: config({ ignore: ["acme/WIDGETS"] }) });
+      assert.equal(out.stdout, "");
+      assert.deepEqual(statusWrites(w), []);
+      assert.deepEqual(s.readEventsFrom(0).events, []);
+    }
+  });
+
   it("moves a card that only waits for CI to In Review at once: waiting for CI is not Blocked", async () => {
     const pending = blockedWorld(["checks-pass"], { prs: { "Acme/widgets#1": prResponse({ checks: [run("build", "IN_PROGRESS", null, undefined, true)] }) } });
     await runTick(pending, tempStore());

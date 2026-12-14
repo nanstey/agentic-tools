@@ -12,7 +12,7 @@ import { backoffMs } from "./core/rails.ts";
 import { changeNote, renderTickReport, snapshotOf, sortItems, tickFingerprint, type Snapshot } from "./core/report.ts";
 import type { Classification } from "../../../../lib/pr/types.ts";
 import { reconcile, type TickContext } from "./dispatch.ts";
-import { plan, scan, type CmdResult, type Deps, type ScanResult, type SearchCache } from "./scan.ts";
+import { itemIgnored, plan, scan, type CmdResult, type Deps, type ScanResult, type SearchCache } from "./scan.ts";
 import type { SearchHit } from "./adapters/gh.ts";
 import type { Dispatch, ItemRow, Store } from "./store.ts";
 
@@ -235,9 +235,9 @@ export type Annotate = (items: Classification[]) => Classification[];
 const OBSOLETE_PAUSE_PREFIX = "loop breaker";
 
 /** Lift pauses set by the removed loop rail, so those items are not stuck. */
-export function liftObsoletePauses(store: Store, now: number): void {
+export function liftObsoletePauses(store: Store, now: number, cfg: Pick<Config, "ignore">): void {
   for (const item of store.pausedItems()) {
-    if (!(item.pausedReason ?? "").startsWith(OBSOLETE_PAUSE_PREFIX)) continue;
+    if (!(item.pausedReason ?? "").startsWith(OBSOLETE_PAUSE_PREFIX) || itemIgnored(cfg, item.key)) continue;
     if (store.resumeItem(item.key)) store.appendEvent(now, { type: "resumed", item: item.key, detail: "lifted a pause from a removed rail" });
   }
 }
@@ -262,7 +262,7 @@ export async function tick(
   const runId = store.startRun(start, opts.dryRun);
   let rateLimitedOnly = false;
   try {
-    liftObsoletePauses(store, start);
+    liftObsoletePauses(store, start, cfg);
     const result = await withBudget(scan({ ...deps, searchCache: searchCache(store) }, cfg), cfg.rails.pollBudgetSeconds * 1000, "scan");
     if (result.errors.length) {
       rateLimitedOnly = result.rateLimited.length === result.errors.length;
@@ -276,20 +276,21 @@ export async function tick(
     store.setMeta(META.lastScanAt, String(now));
     const ctx: TickContext = { now, tickId: runId, rails: cfg.rails };
     if (hooks.monitor) await hooks.monitor(ctx, result, items, opts);
-    reconcile(store, ctx, hooks.verify?.(result));
+    reconcile(store, ctx, hooks.verify?.(result), (d) => itemIgnored(cfg, d.item));
     if (hooks.act) await hooks.act(ctx, result, items, opts);
 
     const shown = hooks.annotate ? hooks.annotate(items) : items;
     const actionable = sortItems(shown).filter((c) => c.kind !== "waiting");
     const prevFp = store.getMeta(META.reportFp);
     const prevRows = readSnapshot(store);
-    const open = store.openDispatches();
+    const open = store.openDispatches().filter((d) => !itemIgnored(cfg, d.item));
     const reportAt = deps.now();
-    const report = tickReport(actionable, open, store.pausedItems(), reportAt, prevFp === null ? null : prevRows, shown.filter((c) => c.kind === "waiting"), idleParks(store, open, reportAt));
+    const report = tickReport(actionable, open, store.pausedItems().filter((i) => !itemIgnored(cfg, i.key)), reportAt, prevFp === null ? null : prevRows, shown.filter((c) => c.kind === "waiting"), idleParks(store, open, reportAt));
     const changed = report.fp !== (prevFp ?? "");
     const { events, offset } = store.readEventsFrom(Number(store.getMeta(META.eventsOffset) ?? 0));
     const parts: string[] = [];
-    if (events.length) parts.push(`## New events (${events.length})`, ...events.map(renderEvent), "");
+    const feed = events.filter((e) => e.item === null || !itemIgnored(cfg, e.item));
+    if (feed.length) parts.push(`## New events (${feed.length})`, ...feed.map(renderEvent), "");
     if (changed && prevFp !== null) parts.push(report.text || "Nothing to report.");
     else if (changed && report.text) parts.push(report.text);
     store.setMeta(META.eventsOffset, String(offset));

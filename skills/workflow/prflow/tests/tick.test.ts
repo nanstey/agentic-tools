@@ -56,6 +56,38 @@ describe("tick", () => {
     assert.equal((await tick(fakeTickDeps(w), s, cfg(), { dryRun: true })).stdout, "");
   });
 
+  it("hides ignored repos: no report rows, events, paused or in-flight lines, and keeps the ledger", async () => {
+    const s = tempStore();
+    const w = world({ prs: { "Acme/x#1": BEHIND, "Acme/skip#2": BEHIND } });
+    const c = { ...cfg(), ignore: ["acme/SKIP"] };
+    s.pauseItem("Acme/skip#9", "old pause", T0);
+    s.upsertItems([{ key: "Acme/skip#2", account: "me", kind: "behind", version: "v", title: "t", url: "u", status: "s", nextAction: "n", owner: "me" } as never], T0);
+    s.appendEvent(T0, { type: "needs-decision", item: "Acme/skip#2", detail: "dirty worktree" });
+    s.appendEvent(T0, { type: "paused", item: "Acme/skip#9", detail: "old pause" });
+    const out = (await tick(fakeTickDeps(w), s, c, { dryRun: true })).stdout;
+    assert.match(out, /Acme\/x#1/);
+    assert.doesNotMatch(out, /skip/i);
+    assert.ok(s.item("Acme/skip#2"));
+    assert.equal(s.item("Acme/skip#9")?.paused, true);
+  });
+
+  it("leaves open dispatches of an ignored repo untouched and hides branch-keyed events", async () => {
+    const s = tempStore();
+    const w = world();
+    const c = { ...cfg(), ignore: ["acme/skip"] };
+    const d = s.createDispatch("Acme/skip#2", "v1", "ci", T0);
+    s.transition(d.id, "launched", T0, { leaseUntil: T0 + 1 });
+    s.appendEvent(T0, { type: "needs-decision", item: "Acme/skip@feat", detail: "blocked" });
+    s.pauseItem("Acme/skip#7", "loop breaker: 8 starts", T0);
+    w.clock = T0 + 60 * MIN;
+    const out = await tick(fakeTickDeps(w), s, c, { dryRun: true });
+    assert.equal(out.stdout, "");
+    assert.equal(s.dispatch(d.id)?.state, "launched");
+    assert.equal(s.item("Acme/skip#7")?.paused, true);
+    const shown = status(s, T0, c.ignore);
+    assert.deepEqual([shown.openDispatches.length, status(s, T0).openDispatches.length], [0, 1]);
+  });
+
   it("does nothing while prflow is paused, then reports the held events after resume", async () => {
     const s = tempStore();
     const w = world({ prs: { "Acme/x#1": BEHIND } });

@@ -64,7 +64,7 @@ import { projectFor, type Config } from "./core/config.ts";
 import { leaseExpired, leaseUntil, MINUTE_MS } from "./core/rails.ts";
 import type { Classification, Kind, PrSnapshot } from "../../../../lib/pr/types.ts";
 import { beginDispatch, finishDispatch, type TickContext } from "./dispatch.ts";
-import type { ScannedPr, ScanResult } from "./scan.ts";
+import { itemIgnored, type ScannedPr, type ScanResult } from "./scan.ts";
 import type { Dispatch, Store } from "./store.ts";
 import type { Act, Monitor, TickDeps, TickOptions } from "./tick.ts";
 
@@ -698,7 +698,7 @@ export function makeAgentFlow(deps: TickDeps, store: Store, cfg: Config, templat
   return {
     async monitor(ctx, result, items, opts) {
       view = new OrcaView(deps);
-      const open = store.openDispatches().filter((d) => isAgentKind(d.kind));
+      const open = store.openDispatches().filter((d) => isAgentKind(d.kind) && !itemIgnored(cfg, d.item));
       if (!open.length) return;
       const ix = index(result, items);
       const c = ctxOf(ctx, opts);

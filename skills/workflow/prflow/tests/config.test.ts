@@ -58,6 +58,7 @@ describe("parseConfig", () => {
       review: DEFAULT_REVIEW,
       taskStatuses: DEFAULT_STATUSES,
       worktreeStatus: DEFAULT_WORKTREE_STATUS,
+      ignore: [],
     });
   });
 
@@ -74,6 +75,12 @@ describe("parseConfig", () => {
     assert.throws(() => parse({ accounts: [{ login: "a" }], worktreeStatus: { ignore: [""] } }), /prflow\.worktreeStatus\.ignore must be an array/);
     assert.throws(() => parse({ accounts: [{ login: "a" }], worktreeStatus: { columns: {} } }), /prflow\.worktreeStatus: unknown key "columns"/);
     assert.throws(() => parseConfig('{"accounts":[{"login":"a"}],"orchestrator":{"ignore":"x"}}', "cfg.json"), /cfg\.json: orchestrator\.ignore must be an array/);
+  });
+
+  it("takes the repo ignore list from orchestrator.ignore only", () => {
+    assert.deepEqual(parse({ accounts: [{ login: "a" }], worktreeStatus: { ignore: ["x/y"] } }).ignore, []);
+    const shared = parseConfig(JSON.stringify({ accounts: [{ login: "a" }], orchestrator: { ignore: ["Acme/Mine", "acme/mine", "expedition"] }, prflow: { worktreeStatus: { ignore: ["other/repo"] } } }), "cfg.json");
+    assert.deepEqual(shared.ignore, ["Acme/Mine", "expedition"]);
   });
 
   it("defaults review to dry run with 2 reviewers, separately from dispatch and actions", () => {

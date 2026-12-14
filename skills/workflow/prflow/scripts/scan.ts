@@ -1,4 +1,5 @@
 import { classify, classifyWorktree } from "./core/classify.ts";
+import { isIgnored } from "./core/worktree-status.ts";
 import { readPrStore, summarizePrStore, type PrStateSummary } from "../../../../lib/pr/store.ts";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
@@ -45,6 +46,12 @@ export interface ScanResult {
   /** The subset of `errors` from rate-limited searches with no cached results. */
   rateLimited: string[];
 }
+
+/** Whether `repo` (`owner/repo`) is in the shared `orchestrator.ignore` list: prflow skips it entirely. */
+export const repoIgnored = (cfg: Pick<Config, "ignore">, repo: string): boolean => isIgnored(cfg.ignore, [repo]);
+
+/** Item key (`owner/repo#number` or `owner/repo@branch`) of an ignored repo. */
+export const itemIgnored = (cfg: Pick<Config, "ignore">, item: string): boolean => repoIgnored(cfg, item.replace(/(?:#\d+|@.*)$/, ""));
 
 /** Search scopes for one account: owners and repos are separate queries; none means unscoped. */
 export function scopes(a: Account): string[][] {
@@ -153,7 +160,7 @@ async function searchAccount(deps: Deps, q: SearchQueue, cfg: Config, a: Account
     stale.push(res.stale);
   }
   // A repo belongs to exactly one account; drop hits in repos another account covers.
-  const mine = (repo: string) => accountFor(cfg, repo)?.login === a.login;
+  const mine = (repo: string) => !repoIgnored(cfg, repo) && accountFor(cfg, repo)?.login === a.login;
   const authored = new Set(runs.flatMap((r, i) => r.role === "author" ? (results[i] ?? []).map((hit) => `${hit.repo}#${hit.number}`.toLowerCase()) : []));
   return runs.flatMap((r, i) =>
     (results[i] ?? []).filter((hit) => mine(hit.repo) && !(r.role === "reviewer" && authored.has(`${hit.repo}#${hit.number}`.toLowerCase()))).map((hit) => ({ hit, role: r.role, account: a.login, stale: stale[i] ?? false })),
@@ -172,7 +179,7 @@ async function fetchPr(deps: Deps, j: Job, errors: string[]): Promise<PrSnapshot
 /** Read the current snapshot for an Orca review worktree even if search no longer returns it. */
 export async function fetchReviewPr(deps: Pick<Deps, "gh">, cfg: Config, repo: string, number: number): Promise<PrSnapshot | null> {
   const account = accountFor(cfg, repo);
-  if (!account) return null;
+  if (!account || repoIgnored(cfg, repo)) return null;
   const r = await deps.gh(account.login, prArgs(repo, number));
   if (!r.ok) throw new Error(`${account.login}: ${repo}#${number}: ${r.stderr.trim()}`);
   return parsePr(r.stdout, repo, number, "reviewer", account.login);
@@ -192,7 +199,7 @@ async function scanWorktrees(deps: Deps, cfg: Config, errors: string[]): Promise
   const out = await Promise.all(
     rows.map(async (w): Promise<WorktreeItem | null> => {
       const account = accountFor(cfg, w.repo);
-      if (!account) return null;
+      if (!account || repoIgnored(cfg, w.repo)) return null;
       const fields = ["--json", "number,state,title,url,headRefOid"];
       const args =
         w.linkedPr !== null
