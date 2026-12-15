@@ -84,7 +84,8 @@ The installed candidate has no stop/cancel tool.
 The coordinator selects the agent role. One Jev classifier call selects the tier; it does
 not select a role, provider, model, or thinking level. The coordinator maps that role and tier
 to the exact provider-qualified `model` and `thinking` values in the table, then passes both to
-`Agent`. Never omit, shorten, fuzz, or substitute either value. The strict patch rejects
+`Agent`. Never omit, shorten, fuzz, or substitute either value, except for the usage-limit substitution
+in Provider fallback on usage limits below. The strict patch rejects
 non-managed types, malformed, fuzzy, unauthenticated, out-of-policy, project-overridden,
 profile-overridden, or unsupported explicit selections before spawn. It also rejects thinking
 that Pi would otherwise clamp.
@@ -157,14 +158,46 @@ strict patch requires an exact, currently available authenticated model, so mana
 does not require global `enabledModels` or constrain main-agent model cycling. The routing table
 above is coordinator policy; the patch does not enforce its cells.
 `pi-fallback-models` remains available to the main session and keeps its quota patch, but is
-excluded from all role profiles. A child provider failure is a failure, not permission to
-widen model scope or provider family.
+excluded from all role profiles. A child failure that is not a provider usage limit (see
+below) is a failure, not permission to widen model scope or provider family.
+
+## Provider fallback on usage limits
+
+The table cells are the preferred selection, not a hard pin. A usage-limit failure is a provider
+error whose message says the usage limit, quota, credits, or rate limit is reached or exceeded
+(for example "The usage limit has been reached", HTTP 429, "insufficient quota"). It is not a
+code, tool, or review failure. When a spawn fails this way:
+
+1. Mark that provider exhausted for the rest of the session. Never retry it in a loop; probe it
+   again only in a later session or after a long gap. When every provider is exhausted, stop and
+   report (step 4); do not probe an exhausted provider to finish the current row.
+2. Re-select the same role and tier on the next provider in this order, taking only models that
+   are currently available and authenticated: (a) the table cell for the same role and tier, if
+   its provider is not exhausted; (b) for `reviewer`, the opposite family from the producer;
+   (c) the other family's substitute below, with the same thinking level (clamp to what the
+   model supports); (d) any other available authenticated model with the same role and tier.
+
+   | Exhausted family | Substitute (any role; same tier) |
+   | --- | --- |
+   | OpenAI (`openai-codex`) | `anthropic/claude-sonnet-5-5`; `quick`: `anthropic/claude-haiku-5-5`; `premium`: `anthropic/claude-opus-5-5` |
+   | Anthropic | `openai-codex/gpt-6.1-terra` |
+
+3. If the only provider left is the producer's own family, a same-family reviewer is better
+   than no review. Use it and record `same-family fallback: <reason>`.
+4. For a usage-limit failure, fail loudly (blocked, needs-decision, or `REVIEW INCOMPLETE:`)
+   only when every available provider is exhausted or unauthenticated. Name each provider
+   tried and its error. Other failures follow their normal failure rules.
+
+A fallback needs no user approval. Do not choose models by name beyond this order and table. Say in the
+report or review which provider/model actually ran each child and which were skipped for usage
+limits.
 
 # Cross-model verification
 
 Treat a child report as a claim. The coordinator selects `reviewer` with the
 opposite provider family from the producer's final/effective-at-start selection. Never deliberately
-send both producer and reviewer to the same family.
+send both producer and reviewer to the same family, except under step 3 of Provider fallback
+on usage limits, where a usage limit makes the opposite family unavailable.
 
 The strict patch records provider-qualified requested, initial, and final model/thinking
 selections in the foreground call's completion details. `final` is only the selection

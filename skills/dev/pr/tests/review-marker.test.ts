@@ -133,3 +133,26 @@ test("review post blocks a hand-built body marker with undefined findings", asyn
     rmSync(stateHome, { recursive: true, force: true }); rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test("review post refuses text that describes the review process and review gate reports it without posting", async () => {
+  const stateHome = mkdtempSync(join(tmpdir(), "pr-hygiene-state-")); const temp = mkdtempSync(join(tmpdir(), "pr-hygiene-files-"));
+  const previous = process.env.XDG_STATE_HOME; process.env.XDG_STATE_HOME = stateHome;
+  try {
+    const posted: any[] = []; const r = runner([], posted);
+    const bodyFile = join(temp, "body.md"); writeFileSync(bodyFile, "Nit: rename `x`.\n\nVerification ran on anthropic/claude-sonnet-5-5 (the Codex verifier hit its usage limit).\n");
+    const run = JSON.parse((await dispatchCli(["run", "start", "--pr", "7", "--action", "review", "--mode", "comment"], r)).stdout).run.id as string;
+    const gate = await dispatchCli(["review", "gate", "7", "--run", run, "--event", "COMMENT", "--body-file", bodyFile], r);
+    assert.equal(gate.exitCode, 0, gate.stderr);
+    assert.equal(JSON.parse(gate.stdout).gate.ok, false);
+    const post = await dispatchCli(["review", "post", "7", "--run", run, "--event", "COMMENT", "--body-file", bodyFile], r);
+    assert.notEqual(post.exitCode, 0);
+    assert.match(post.stderr, /^blocked: review text — describes how the review was produced/);
+    assert.equal(posted.length, 0);
+    writeFileSync(bodyFile, "Nit: rename `x`.\n");
+    assert.equal((await dispatchCli(["review", "post", "7", "--run", run, "--event", "COMMENT", "--body-file", bodyFile], r)).exitCode, 0);
+    assert.equal(posted.length, 1);
+  } finally {
+    if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous;
+    rmSync(stateHome, { recursive: true, force: true }); rmSync(temp, { recursive: true, force: true });
+  }
+});

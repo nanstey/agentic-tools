@@ -12,6 +12,8 @@ import { requireRun } from "../core/runner.ts";
 import { getRun, identityOf, statePath } from "../core/run.ts";
 import { localHeadUnavailable } from "../core/facts.ts";
 import { assertAuthorized, snapshotTarget, type PrSnapshot } from "../core/commands.ts";
+import { assertReviewTextClean, checkReviewText } from "../core/review-hygiene.ts";
+import { jevFromEnv, type Judge } from "../../../../../lib/system-one.ts";
 export function disclosure(kind: "review" | "comment" | "fold", user: string): { header: string } {
   if (kind === "fold") return { header: `> [!NOTE]\n> 🤖 Folded by ${user}'s Agent` };
   return { header: `> [!NOTE]\n> 🤖 Written by ${user}'s Agent` };
@@ -200,16 +202,20 @@ export async function reactCommand(args: string[], runner: CommandRunner): Promi
   const pr = await snapshot(firstTarget(args.slice(1)), runner); const run = getRun(pr, requireRun(option(args, "--run"))); assertAuthorized(run, pr.owner, "react");
   return react(pr, operation!, runner);
 }
-export async function reviewCommand(args: string[], runner: CommandRunner): Promise<unknown> {
-  if (args[0] !== "post") return blocked("usage", "expected review post", "pr review post <pr>");
+export async function reviewCommand(args: string[], runner: CommandRunner, judge: Judge = jevFromEnv()): Promise<unknown> {
+  if (args[0] !== "post" && args[0] !== "gate") return blocked("usage", "expected review post or gate", "pr review post|gate <pr>");
   const pr = await snapshot(args[1], runner); const run = getRun(pr, requireRun(option(args, "--run"))); assertAuthorized(run, pr.owner, "post-review");
   const event = option(args, "--event"); const bodyFile = option(args, "--body-file");
   if (!event || !bodyFile) return blocked("review arguments", "event and body file are required", "--event <E> --body-file <f>");
   let comments: unknown[] = [];
   const commentsFile = option(args, "--comments-file"); if (commentsFile) { const parsed: unknown = JSON.parse(readFileSync(commentsFile, "utf8")); if (!Array.isArray(parsed)) return blocked("review comments", "comments file must be an array", "JSON array of inline comments"); comments = parsed; }
+  const text = readFileSync(bodyFile, "utf8");
+  const hygiene = await checkReviewText(text, comments, judge);
+  if (args[0] === "gate") return { gate: hygiene };
+  assertReviewTextClean(hygiene);
   const stored = findPrPacket(readPrStore(statePath(pr), identityOf(pr)), pr.baseRefOid, pr.headRefOid, await packetPolicy(pr, runner));
   if (stored?.verdict === "incomplete") return blocked("review packet", `stored packet for head ${pr.headRefOid} is incomplete (a required review row did not finish)`, "a complete packet: rerun the missing row, or post nothing and report REVIEW INCOMPLETE");
-  return postReview(pr, event, readFileSync(bodyFile, "utf8"), comments, runner, list(args, "--finding"));
+  return postReview(pr, event, text, comments, runner, list(args, "--finding"));
 }
 export async function markerCommand(args: string[], runner: CommandRunner): Promise<unknown> {
   const pr = await snapshotTarget(args, runner); const head = option(args, "--head"); const verdict = option(args, "--verdict");
