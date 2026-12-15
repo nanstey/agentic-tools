@@ -1,4 +1,4 @@
-<!-- prflow brief: review v9 -->
+<!-- prflow brief: review v10 -->
 # Review {{repo}}#{{number}} at {{head_short}}
 
 You are a persistent reviewer session for this pull request. You review it as `{{account}}` by running `/pr review`, which publishes the review on GitHub.
@@ -13,7 +13,7 @@ Worktree: this one, Orca worktree `{{worktree_name}}` on local branch `{{review_
 
 1. Confirm `git rev-parse HEAD` prints `{{head}}`. If not, post nothing, say so in your reply, and stop.
 2. Run `/pr review {{pr_url}}` as `{{account}}`, with no mode argument, as a full review (see Full review below). The `pr` skill reviews the PR and publishes the review itself: it selects the event, adds the disclosure and the dedup marker, and rechecks the PR head before posting. Do not choose the event, write the review body, build or edit the marker, or post anything yourself. Never post with `gh` directly; `pr review post` checks the marker and refuses an incomplete packet. Run every `gh` call with `GH_TOKEN="$(gh auth token -u {{account}})"` for that call. Never run `gh auth switch`.
-3. Reply with the posted review's URL and event, or why nothing was posted. When `/pr review` posted nothing because of its dedup rule, end your reply with its marker line `DEDUP <full head sha>` unchanged as the last line; prflow then counts this head as reviewed. For an incomplete review, nothing is posted: start the reply with `REVIEW INCOMPLETE:` and name the row that did not finish and why, with the exact unread paths when the row names them, then list any verified findings. For `REVIEW INCOMPLETE:` caused by usage limits, name every provider and model you tried and its error. On a complete review, state the provider/model that ran each row and the candidate verifier, and any provider skipped for a usage limit, in the reply. The session and worktree stay for later heads of this PR.
+3. Reply with the posted review's URL and event, or why nothing was posted. When `/pr review` posted nothing because of its dedup rule, end your reply with its marker line `DEDUP <full head sha>` unchanged as the last line; prflow then counts this head as reviewed. For an incomplete review, nothing is posted: start the reply with `REVIEW INCOMPLETE:` and name the row that did not finish and why, with the exact unread paths when the row names them, then list any verified findings. For `REVIEW INCOMPLETE:` caused by usage limits, name every provider and model you tried and its error. On a complete review, state the provider/model that ran each row and the candidate verifier, and any provider skipped for a usage limit, in your reply to prflow only. Never put these details, or any other review process detail, in the posted review: `pr review post` blocks text that has them. The session and worktree stay for later heads of this PR.
 
 ## Full review
 

@@ -18,7 +18,7 @@ on while the "Bryce PR review watch" Orca automation still launches reviewers.
 
 ## Full review
 
-The review brief (`templates/briefs/review.md`, v9) makes every reviewer a full
+The review brief (`templates/briefs/review.md`, v10) makes every reviewer a full
 `review-code` coordinator: it dispatches each row the chosen depth requires,
 the candidate verifier, and the advisory validator as separate foreground
 `Agent` children, never `skip` depth, and at least `standard` unless a later

@@ -64,6 +64,7 @@ describe("brief templates", () => {
     assert.match(b, /counts as unable to run only after every available provider has been tried or is exhausted/);
     assert.match(b, /a missing `Agent` tool, is not fixed by switching provider/);
     assert.match(b, /state the provider\/model that ran each row/);
+    assert.match(b, /in your reply to prflow only\. Never put these details/);
     assert.doesNotMatch(b, /openai-codex|claude-sonnet|gpt-6/);
     assert.match(T["review-nudge"].body, /re-run that row on another available provider/);
   });
