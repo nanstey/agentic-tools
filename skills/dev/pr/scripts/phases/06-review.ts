@@ -119,28 +119,24 @@ export function ensureMarker(body: string, head: string, event: string, findings
   if (findings.length && ids.join(",") !== [...findings].sort().join(",")) return blocked("review marker", `marker findings ${ids.join(",") || "(none)"} differ from --finding ${[...findings].sort().join(",")}`, "a marker built with the same --finding ids");
   return body;
 }
+/** Post a review pinned to the snapshot head (`commit_id`). A head, base, or policy that moved since the snapshot never blocks the post: the review and its marker name the reviewed head, and the next cycle sees the newer head and reviews again. A moved head downgrades APPROVE to COMMENT so an approval never covers unreviewed commits. */
 export async function postReview(pr: Snapshot, event: string, body: string, comments: unknown[], runner: CommandRunner, findings: string[] = []): Promise<unknown> {
   if (!["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(event)) return blocked("review event", event, "APPROVE, REQUEST_CHANGES, or COMMENT");
+  const policy = await policyHash(pr.headRefOid, runner);
+  const movedBefore = await snapshotChanged(pr, await refresh(pr, runner), policy, runner);
+  if (movedBefore && event === "APPROVE") { event = "COMMENT"; body = body.replace(MARKER_LINE, "").trimEnd(); }
   body = ensureMarker(body, pr.headRefOid, event, findings);
-  const initialPolicy = await policyHash(pr.headRefOid, runner);
-  await assertReviewSnapshot(pr, initialPolicy, runner);
-  const response = await postWithRetry(pr, event, body, comments, initialPolicy, runner);
-  const after = await refresh(pr, runner);
-  const stale = await snapshotChanged(pr, after, initialPolicy, runner);
-  return { review: JSON.parse(response), stale, commit_id: pr.headRefOid };
+  const response = await postWithRetry(pr, event, body, comments, runner);
+  const stale = movedBefore || await snapshotChanged(pr, await refresh(pr, runner), policy, runner);
+  return { review: JSON.parse(response), stale, event, commit_id: pr.headRefOid };
 }
 async function snapshotChanged(pr: Snapshot, actual: Snapshot, policy: string, runner: CommandRunner): Promise<boolean> {
   return actual.headRefOid !== pr.headRefOid || actual.baseRefOid !== pr.baseRefOid || await policyHash(actual.headRefOid, runner) !== policy;
 }
-async function assertReviewSnapshot(pr: Snapshot, policy: string, runner: CommandRunner): Promise<void> {
-  const actual = await refresh(pr, runner);
-  if (await snapshotChanged(pr, actual, policy, runner)) blocked("review snapshot changed", "base, head, or policy changed before POST", "unchanged authoritative snapshot and policy");
-}
-async function postWithRetry(pr: Snapshot, event: string, body: string, comments: unknown[], policy: string, runner: CommandRunner): Promise<string> {
+async function postWithRetry(pr: Snapshot, event: string, body: string, comments: unknown[], runner: CommandRunner): Promise<string> {
   try { return await postReviewRequest(pr, event, body, comments, runner); }
   catch (error) {
     if (!comments.length || !/position|line|diff/i.test(String(error))) throw error;
-    await assertReviewSnapshot(pr, policy, runner);
     const fallback = `${body}\n\n${comments.map(commentBody).filter(Boolean).join("\n\n")}`;
     return postReviewRequest(pr, event, fallback, [], runner);
   }

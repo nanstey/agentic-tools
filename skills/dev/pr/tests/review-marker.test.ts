@@ -21,7 +21,8 @@ const prData = {
   reviewRequests: { nodes: [] },
 };
 
-function runner(priorReviews: unknown[], posted: unknown[]): CommandRunner {
+function runner(priorReviews: unknown[], posted: unknown[], moveAfterViews = Infinity): CommandRunner {
+  let views = 0;
   const ok = (stdout = "") => ({ ok: true, stdout, stderr: "" });
   return async (command, args) => {
     if (command === "git") {
@@ -36,7 +37,7 @@ function runner(priorReviews: unknown[], posted: unknown[]): CommandRunner {
     if (args[0] === "auth") return ok("Logged in");
     if (args[0] === "repo") return ok(JSON.stringify({ nameWithOwner: "acme/repo", viewerPermission: "WRITE", url: "https://github.com/acme/repo" }));
     if (args[0] === "pr" && args[1] === "view" && args.at(-1) === "number,url") return ok(JSON.stringify({ number: 7, url }));
-    if (args[0] === "pr" && args[1] === "view") return ok(JSON.stringify({ ...prData, body: "" }));
+    if (args[0] === "pr" && args[1] === "view") return ok(JSON.stringify({ ...prData, body: "", ...(++views > moveAfterViews ? { headRefOid: "b".repeat(40) } : {}) }));
     if (args[0] === "api" && args[1] === "user") return ok("me");
     if (args[0] === "api" && args.includes("--input")) {
       posted.push(JSON.parse(await import("node:fs/promises").then(({ readFile }) => readFile(args[args.indexOf("--input") + 1]!, "utf8"))));
@@ -151,6 +152,26 @@ test("review post refuses text that describes the review process and review gate
     writeFileSync(bodyFile, "Nit: rename `x`.\n");
     assert.equal((await dispatchCli(["review", "post", "7", "--run", run, "--event", "COMMENT", "--body-file", bodyFile], r)).exitCode, 0);
     assert.equal(posted.length, 1);
+  } finally {
+    if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous;
+    rmSync(stateHome, { recursive: true, force: true }); rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("review post still posts, pinned to the reviewed head, when the PR head moved; APPROVE becomes COMMENT", async () => {
+  const stateHome = mkdtempSync(join(tmpdir(), "pr-marker-state-")); const temp = mkdtempSync(join(tmpdir(), "pr-marker-files-"));
+  const previous = process.env.XDG_STATE_HOME; process.env.XDG_STATE_HOME = stateHome;
+  try {
+    const posted: any[] = []; const r = runner([], posted, 2);
+    const bodyFile = join(temp, "body.md"); writeFileSync(bodyFile, "Fine.\n");
+    const run = JSON.parse((await dispatchCli(["run", "start", "--pr", "7", "--action", "review", "--mode", "comment"], r)).stdout).run.id as string;
+    const res = await dispatchCli(["review", "post", "7", "--run", run, "--event", "APPROVE", "--body-file", bodyFile], r);
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].commit_id, head);
+    assert.equal(posted[0].event, "COMMENT");
+    assert.match(posted[0].body, new RegExp(`v2 head=${head} event=COMMENT`));
+    assert.equal(JSON.parse(res.stdout).stale, true);
   } finally {
     if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous;
     rmSync(stateHome, { recursive: true, force: true }); rmSync(temp, { recursive: true, force: true });
