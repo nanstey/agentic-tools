@@ -84,7 +84,8 @@ The installed candidate has no stop/cancel tool.
 The coordinator selects the agent role. One Jev classifier call selects the tier; it does
 not select a role, provider, model, or thinking level. The coordinator maps that role and tier
 to the exact provider-qualified `model` and `thinking` values in the table, then passes both to
-`Agent`. Never omit, shorten, fuzz, or substitute either value. The strict patch rejects
+`Agent`. Never omit, shorten, fuzz, or substitute either value, except for the usage-limit substitution
+in Provider fallback on usage limits below. The strict patch rejects
 non-managed types, malformed, fuzzy, unauthenticated, out-of-policy, project-overridden,
 profile-overridden, or unsupported explicit selections before spawn. It also rejects thinking
 that Pi would otherwise clamp.
@@ -172,15 +173,20 @@ code, tool, or review failure. When a spawn fails this way:
 2. Re-select the same role and tier on the next provider in this order, taking only models that
    are currently available and authenticated: (a) the table cell for the same role and tier, if
    its provider is not exhausted; (b) for `reviewer`, the opposite family from the producer;
-   (c) any other family, using that family's model for the closest role and tier (its
-   `standard` model for `quick`/`standard`, its strongest for `high`/`premium`). Keep the same
-   role, task, and thinking level when the model supports it.
+   (c) the other family's substitute below, with the same thinking level (clamp to what the
+   model supports); (d) any other available authenticated model with the same role and tier.
+
+   | Exhausted family | Substitute (any role; same tier) |
+   | --- | --- |
+   | OpenAI (`openai-codex`) | `anthropic/claude-sonnet-5-5`; `quick`: `anthropic/claude-haiku-5-5`; `premium`: `anthropic/claude-opus-5-5` |
+   | Anthropic | `openai-codex/gpt-6.1-terra` |
+
 3. If the only provider left is the producer's own family, a same-family reviewer is better
    than no review. Use it and record `same-family fallback: <reason>`.
 4. Fail loudly (blocked, needs-decision, or `REVIEW INCOMPLETE:`) only when every available
    provider is exhausted or unauthenticated. Name each provider tried and its error.
 
-A fallback needs no user approval. Do not choose models by name beyond this order. Say in the
+A fallback needs no user approval. Do not choose models by name beyond this order and table. Say in the
 report or review which provider/model actually ran each child and which were skipped for usage
 limits.
 

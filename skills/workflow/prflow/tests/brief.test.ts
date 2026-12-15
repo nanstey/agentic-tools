@@ -47,7 +47,7 @@ describe("brief templates", () => {
     assert.match(b, /then the candidate verifier/);
     assert.match(b, /Never do a row's work yourself instead of dispatching it, and never skip rows to save time or cost\./);
     assert.match(b, /never `skip`: use at least `standard`/);
-    assert.match(b, /this is a failure only after every available provider has been tried or is exhausted: do not fill the gap yourself/);
+    assert.match(b, /this is a failure: do not fill the gap yourself/);
     assert.match(b, /posts nothing, because a review with a missing row is never published/);
     assert.match(b, /start the reply with `REVIEW INCOMPLETE:`/);
     assert.match(b, /build or edit the marker/);
@@ -60,7 +60,8 @@ describe("brief templates", () => {
     assert.match(b, /A provider usage limit, quota, or rate limit .* is not a failed row/);
     assert.match(b, /Do not retry that provider and do not stop: re-dispatch the same row on the next available provider/);
     assert.match(b, /Never ask for approval to switch\./);
-    assert.match(b, /only after every available provider has been tried or is exhausted/);
+    assert.match(b, /counts as unable to run only after every available provider has been tried or is exhausted/);
+    assert.match(b, /a missing `Agent` tool, is not fixed by switching provider/);
     assert.match(b, /state the provider\/model that ran each row/);
     assert.doesNotMatch(b, /openai-codex|claude-sonnet|gpt-6/);
     assert.match(T["review-nudge"].body, /re-run that row on another available provider/);
