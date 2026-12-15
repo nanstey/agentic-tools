@@ -18,7 +18,7 @@ on while the "Bryce PR review watch" Orca automation still launches reviewers.
 
 ## Full review
 
-The review brief (`templates/briefs/review.md`, v8) makes every reviewer a full
+The review brief (`templates/briefs/review.md`, v9) makes every reviewer a full
 `review-code` coordinator: it dispatches each row the chosen depth requires,
 the candidate verifier, and the advisory validator as separate foreground
 `Agent` children, never `skip` depth, and at least `standard` unless a later
@@ -31,6 +31,15 @@ corrected retry, the `pr` skill's packet is `incomplete`: nothing is posted
 The dispatch then follows the normal ladder (nudge, stale, fresh session,
 `maxAttempts` abandons and pauses the item), so a review that cannot finish
 stops loudly instead of leaving a partial `COMMENT` on the PR.
+
+A provider usage limit (for example Codex "The usage limit has been reached") is
+not a failed row. The brief tells the reviewer to re-dispatch that row on the
+next available provider, preferring a different family from the author's and
+otherwise any available family, and to skip the exhausted provider for the
+remaining rows. The reply names the provider/model that ran each row.
+`REVIEW INCOMPLETE:` for usage limits means every available provider was tried
+or exhausted, and the reply lists them. The fallback order itself lives in the
+harness routing policy (`harness/pi/APPEND_SYSTEM.md`), not in prflow.
 
 ## Posting
 

@@ -157,14 +157,39 @@ strict patch requires an exact, currently available authenticated model, so mana
 does not require global `enabledModels` or constrain main-agent model cycling. The routing table
 above is coordinator policy; the patch does not enforce its cells.
 `pi-fallback-models` remains available to the main session and keeps its quota patch, but is
-excluded from all role profiles. A child provider failure is a failure, not permission to
-widen model scope or provider family.
+excluded from all role profiles. A child failure that is not a provider usage limit (see
+below) is a failure, not permission to widen model scope or provider family.
+
+## Provider fallback on usage limits
+
+The table cells are the preferred selection, not a hard pin. A usage-limit failure is a provider
+error whose message says the usage limit, quota, credits, or rate limit is reached or exceeded
+(for example "The usage limit has been reached", HTTP 429, "insufficient quota"). It is not a
+code, tool, or review failure. When a spawn fails this way:
+
+1. Mark that provider exhausted for the rest of the session. Never retry it in a loop; probe it
+   again only after a long gap, or when no other provider is left.
+2. Re-select the same role and tier on the next provider in this order, taking only models that
+   are currently available and authenticated: (a) the table cell for the same role and tier, if
+   its provider is not exhausted; (b) for `reviewer`, the opposite family from the producer;
+   (c) any other family, using that family's model for the closest role and tier (its
+   `standard` model for `quick`/`standard`, its strongest for `high`/`premium`). Keep the same
+   role, task, and thinking level when the model supports it.
+3. If the only provider left is the producer's own family, a same-family reviewer is better
+   than no review. Use it and record `same-family fallback: <reason>`.
+4. Fail loudly (blocked, needs-decision, or `REVIEW INCOMPLETE:`) only when every available
+   provider is exhausted or unauthenticated. Name each provider tried and its error.
+
+A fallback needs no user approval. Do not choose models by name beyond this order. Say in the
+report or review which provider/model actually ran each child and which were skipped for usage
+limits.
 
 # Cross-model verification
 
 Treat a child report as a claim. The coordinator selects `reviewer` with the
 opposite provider family from the producer's final/effective-at-start selection. Never deliberately
-send both producer and reviewer to the same family.
+send both producer and reviewer to the same family, except under step 3 of Provider fallback
+on usage limits, where a usage limit makes the opposite family unavailable.
 
 The strict patch records provider-qualified requested, initial, and final model/thinking
 selections in the foreground call's completion details. `final` is only the selection
