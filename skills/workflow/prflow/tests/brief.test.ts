@@ -58,7 +58,8 @@ describe("brief templates", () => {
   it("falls back to another provider on a usage limit and fails loudly only when none is left", () => {
     const b = T.review.body;
     assert.match(b, /A provider usage limit, quota, or rate limit .* is not a failed row/);
-    assert.match(b, /Do not retry that provider and do not stop: re-dispatch the same row on the next available provider/);
+    assert.match(b, /Do not retry that provider, and do not stop while another provider is available: re-dispatch the same row on the next available provider/);
+    assert.match(b, /When every available provider is exhausted, stop and report `REVIEW INCOMPLETE:` rather than retrying one/);
     assert.match(b, /Never ask for approval to switch\./);
     assert.match(b, /counts as unable to run only after every available provider has been tried or is exhausted/);
     assert.match(b, /a missing `Agent` tool, is not fixed by switching provider/);

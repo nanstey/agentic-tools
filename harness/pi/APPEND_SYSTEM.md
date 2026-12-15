@@ -169,7 +169,8 @@ error whose message says the usage limit, quota, credits, or rate limit is reach
 code, tool, or review failure. When a spawn fails this way:
 
 1. Mark that provider exhausted for the rest of the session. Never retry it in a loop; probe it
-   again only after a long gap, or when no other provider is left.
+   again only in a later session or after a long gap. When every provider is exhausted, stop and
+   report (step 4); do not probe an exhausted provider to finish the current row.
 2. Re-select the same role and tier on the next provider in this order, taking only models that
    are currently available and authenticated: (a) the table cell for the same role and tier, if
    its provider is not exhausted; (b) for `reviewer`, the opposite family from the producer;
@@ -183,8 +184,9 @@ code, tool, or review failure. When a spawn fails this way:
 
 3. If the only provider left is the producer's own family, a same-family reviewer is better
    than no review. Use it and record `same-family fallback: <reason>`.
-4. Fail loudly (blocked, needs-decision, or `REVIEW INCOMPLETE:`) only when every available
-   provider is exhausted or unauthenticated. Name each provider tried and its error.
+4. For a usage-limit failure, fail loudly (blocked, needs-decision, or `REVIEW INCOMPLETE:`)
+   only when every available provider is exhausted or unauthenticated. Name each provider
+   tried and its error. Other failures follow their normal failure rules.
 
 A fallback needs no user approval. Do not choose models by name beyond this order and table. Say in the
 report or review which provider/model actually ran each child and which were skipped for usage
