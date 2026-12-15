@@ -34,7 +34,7 @@ stops loudly instead of leaving a partial `COMMENT` on the PR.
 
 A provider usage limit (for example Codex "The usage limit has been reached") is
 not a failed row. The brief tells the reviewer to re-dispatch that row on the
-next available provider, preferring a different family from the author's and
+next available provider, preferring the opposite family from the producer of the code and
 otherwise any available family, and to skip the exhausted provider for the
 remaining rows. The reply names the provider/model that ran each row.
 `REVIEW INCOMPLETE:` for usage limits means every available provider was tried
