@@ -292,6 +292,25 @@ test("URL snapshots remain read-only when cwd is not a git checkout", async () =
   assert.equal(result.policy, null);
   assert.ok(calls.some((call) => call[0] === "gh" && call.includes("repos/acme/repo/pulls/7")));
 });
+test("packet commands reject malformed explicit policy identities without changing packets", async () => {
+  const { runner } = fixture();
+  const started = await execute(["run", "start", "--pr", "7", "--action", "review"], runner) as { run: { id: string } };
+  const historicalHead = "c".repeat(40); const policy = "d".repeat(64);
+  const common = ["7", "--base", base, "--head", historicalHead];
+  const put = ["packet", "put", ...common, "--run", started.run.id, "--depth", "standard", "--reason", "review", "--verdict", "clean"];
+  const get = ["packet", "get", ...common];
+  await execute([...put, "--policy", policy], runner);
+  const identity = { owner: "acme", repo: "repo", number: 7 };
+  const before = readPrStore(prStatePath(identity), identity);
+  for (const invalid of ["a".repeat(53), "g".repeat(64), "A".repeat(64), ""]) {
+    for (const args of [put, get]) {
+      await assert.rejects(() => execute([...args, "--policy", invalid], runner), /--policy.*64.*lowercase.*hex/i);
+    }
+  }
+  assert.deepEqual(readPrStore(prStatePath(identity), identity), before);
+  const result = await execute([...get, "--policy", policy], runner) as { packet: { head: string; policy: string } };
+  assert.equal(result.packet.head, historicalHead); assert.equal(result.packet.policy, policy);
+});
 test("packet put and get default policy hashes from the validated packet head", async () => {
   const { runner: baseRunner, calls } = fixture();
   const runner: CommandRunner = async (command, args, env, cwd) => {

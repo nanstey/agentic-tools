@@ -6,7 +6,7 @@ import { invoke, isRecord, blocked, type CommandRunner } from "../core/runner.ts
 import { refresh, policyHash, type Snapshot } from "../core/resolve.ts";
 import { readFileSync } from "node:fs";
 import { readPrStore, putPrPacket, findPrPacket } from "../../../../../lib/pr/store.ts";
-import { option, firstTarget, list } from "../cli/args.ts";
+import { option, firstTarget, list, parseArguments } from "../cli/args.ts";
 import { snapshot } from "../core/resolve.ts";
 import { requireRun } from "../core/runner.ts";
 import { getRun, identityOf, statePath } from "../core/run.ts";
@@ -163,11 +163,17 @@ async function packetPolicy(pr: PrSnapshot, runner: CommandRunner, head = pr.hea
     throw error;
   }
 }
+async function resolvePacketPolicy(args: string[], pr: PrSnapshot, runner: CommandRunner, head: string): Promise<string> {
+  if (!parseArguments(args).flags.has("--policy")) return packetPolicy(pr, runner, head);
+  const policy = option(args, "--policy");
+  if (!policy || !/^[a-f0-9]{64}$/.test(policy)) return blocked("packet arguments", "invalid --policy", "a 64-character lowercase hexadecimal SHA-256 identity, or omit --policy to compute it");
+  return policy;
+}
 async function packetGet(args: string[], pr: PrSnapshot, runner: CommandRunner): Promise<unknown> {
   const base = option(args, "--base"); const head = option(args, "--head");
   if (!base || !head) return blocked("packet arguments", "base and head are required", "pr packet get <pr> --base <oid> --head <oid>");
   if (!FULL_OID.test(head)) return blocked("packet arguments", `invalid head ${head}`, "a lowercase full head OID");
-  const policy = option(args, "--policy") ?? await packetPolicy(pr, runner, head);
+  const policy = await resolvePacketPolicy(args, pr, runner, head);
   return { packet: findPrPacket(readPrStore(statePath(pr), identityOf(pr)), base, head, policy) };
 }
 function parsePacketRows(values: string[], sep: string, field: string): [string, string][] {
@@ -178,7 +184,7 @@ async function packetPut(args: string[], pr: PrSnapshot, runner: CommandRunner):
   if (required.some((key) => !option(args, key))) return blocked("packet arguments", "required packet field missing", "run, base, head, depth, reason, verdict");
   const packetHead = option(args, "--head")!;
   if (!FULL_OID.test(packetHead)) return blocked("packet arguments", `invalid head ${packetHead}`, "a lowercase full head OID");
-  const policy = option(args, "--policy") ?? await packetPolicy(pr, runner, packetHead);
+  const policy = await resolvePacketPolicy(args, pr, runner, packetHead);
   const run = getRun(pr, option(args, "--run")!); if (run.round > run.limit) return blocked("round limit", `round ${run.round} exceeds limit ${run.limit}`, "a valid active run");
   const verdict = option(args, "--verdict")!;
   if (!["clean", "changes_required", "incomplete"].includes(verdict)) return blocked("packet verdict", verdict, "clean, changes_required, or incomplete");
