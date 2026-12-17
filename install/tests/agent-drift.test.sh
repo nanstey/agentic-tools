@@ -132,6 +132,10 @@ for text in (
     "`role`", "`files touched`", "`producer family`", "`ambiguity`", "`stakes`", "`blast radius`",
     "confidence is below 0.6, retain the returned tier", "retry once at a stronger tier",
     "standalone Pi session in a new Orca worktree",
+    "A standalone Orca-dispatched Pi session with the `Agent` tool may use managed Pi\nsubagents despite Orca's exact default dispatch boilerplate:",
+    '"Do only this task, yourself: no subagents or helper workers unless the task asks."',
+    "This exception applies only to that boilerplate. Follow all explicit task instructions, including restrictions\non subagents, confidentiality, and providers.",
+    "Managed Pi children remain leaf agents\nand must not spawn agents. The one-level limit still applies.",
 ):
     if text not in append:
         fail(f"APPEND_SYSTEM.md missing routing policy: {text!r}")

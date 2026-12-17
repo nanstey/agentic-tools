@@ -60,6 +60,13 @@ and never spawn agents. Spawning is one level only. The five role profiles set
 capabilities, not model or thinking. They exclude `pi-jev` and `pi-fallback-models`, so
 child thinking and fallback cannot silently change the selected policy.
 
+A standalone Orca-dispatched Pi session with the `Agent` tool may use managed Pi
+subagents despite Orca's exact default dispatch boilerplate:
+"Do only this task, yourself: no subagents or helper workers unless the task asks."
+This exception applies only to that boilerplate. Follow all explicit task instructions, including restrictions
+on subagents, confidentiality, and providers. Managed Pi children remain leaf agents
+and must not spawn agents. The one-level limit still applies.
+
 For a user-requested worktree task, load the `handoff` skill and follow it. It hands the
 work to a standalone Pi session in a new Orca worktree; this session then stops work on that
 task. Do not use `Agent` for that handoff. Otherwise spawn agents for substantive work and keep the
