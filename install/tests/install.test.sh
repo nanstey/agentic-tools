@@ -20,7 +20,7 @@ if [ "${1:-}" != --isolated ]; then
 fi
 SB="$2"; REPO="$3"
 FIXTURE="$SB/checkout with spaces"
-export FIXTURE TEST_LOG="$SB/commands"
+export SB FIXTURE TEST_LOG="$SB/commands"
 mkdir -p "$FIXTURE" "$SB/elsewhere" "$SB/capabilities" "$SB/bun-bin"
 cp "$REPO/install.sh" "$FIXTURE/install.sh"
 cp -R "$REPO/install" "$FIXTURE/"
@@ -355,11 +355,11 @@ echo 'ok: durable dependency stamp installs once per metadata hash and links the
 
 # npm CLI adapters must reject broken Node shims and reinstall under the active Node.
 mkdir -p "$SB/npm-shim"
-printf '%s\\n' '#!/usr/bin/env bash' 'echo "playwright-cli is not provided by the active node" >&2; exit 1' >"$SB/npm-shim/playwright-cli"
-printf '%s\\n' '#!/usr/bin/env bash' 'printf "npm %s\\n" "$*" >>"$TEST_LOG"; cat >"$SB/npm-shim/playwright-cli" <<EOF' '#!/usr/bin/env bash' 'echo 1.2.3' 'EOF' 'chmod +x "$SB/npm-shim/playwright-cli"' >"$SB/npm-shim/npm"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "playwright-cli is not provided by the active node" >&2; exit 1' >"$SB/npm-shim/playwright-cli"
+printf '%s\n' '#!/usr/bin/env bash' 'printf "npm %s\n" "$*" >>"$TEST_LOG"; cat >"$SB/npm-shim/playwright-cli" <<EOF' '#!/usr/bin/env bash' 'echo 1.2.3' 'EOF' 'chmod +x "$SB/npm-shim/playwright-cli"' >"$SB/npm-shim/npm"
 chmod +x "$SB/npm-shim/playwright-cli" "$SB/npm-shim/npm"
 run broken-node-check 1 env PATH="$SB/npm-shim:$SB/bin" bash "$FIXTURE/install/tools/playwright-cli.sh" check
-has broken-node-check 'installed but not working'
+grep -qF 'installed but not working' "$SB/broken-node-check.err" || fail 'broken shim failure was hidden'
 grep -qF 'not provided by the active node' "$SB/broken-node-check.err" || fail 'broken shim diagnostic was hidden'
 : >"$TEST_LOG"
 run broken-node-install 0 env PATH="$SB/npm-shim:$SB/bin" bash "$FIXTURE/install/tools/playwright-cli.sh" install
