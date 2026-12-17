@@ -20,7 +20,7 @@ if [ "${1:-}" != --isolated ]; then
 fi
 SB="$2"; REPO="$3"
 FIXTURE="$SB/checkout with spaces"
-export FIXTURE TEST_LOG="$SB/commands"
+export SB FIXTURE TEST_LOG="$SB/commands"
 mkdir -p "$FIXTURE" "$SB/elsewhere" "$SB/capabilities" "$SB/bun-bin"
 cp "$REPO/install.sh" "$FIXTURE/install.sh"
 cp -R "$REPO/install" "$FIXTURE/"
@@ -352,6 +352,22 @@ run durable 0 bash -euc '
 [ "$(grep -c '^pnpm ' "$TEST_LOG")" -eq 2 ] || fail 'durable dependencies did not stamp metadata changes'
 has durable 'dependencies ->'; has durable '(ok)'; has durable '[link] durable:'
 echo 'ok: durable dependency stamp installs once per metadata hash and links the CLI'
+
+# npm CLI adapters must reject broken Node shims and reinstall under the active Node.
+mkdir -p "$SB/npm-shim"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "playwright-cli is not provided by the active node" >&2; exit 1' >"$SB/npm-shim/playwright-cli"
+printf '%s\n' '#!/usr/bin/env bash' 'printf "npm %s\n" "$*" >>"$TEST_LOG"; cat >"$SB/npm-shim/playwright-cli" <<EOF' '#!/usr/bin/env bash' 'echo 1.2.3' 'EOF' 'chmod +x "$SB/npm-shim/playwright-cli"' >"$SB/npm-shim/npm"
+chmod +x "$SB/npm-shim/playwright-cli" "$SB/npm-shim/npm"
+run broken-node-check 1 env PATH="$SB/npm-shim:$SB/bin" bash "$FIXTURE/install/tools/playwright-cli.sh" check
+grep -qF 'installed but not working' "$SB/broken-node-check.err" || fail 'broken shim failure was hidden'
+grep -qF 'not provided by the active node' "$SB/broken-node-check.err" || fail 'broken shim diagnostic was hidden'
+: >"$TEST_LOG"
+run broken-node-install 0 env PATH="$SB/npm-shim:$SB/bin" bash "$FIXTURE/install/tools/playwright-cli.sh" install
+has broken-node-install 'installation complete'
+grep -qF 'npm install -g @playwright/cli@latest' "$TEST_LOG" || fail 'broken shim did not trigger npm install'
+run healthy-node-check 0 env PATH="$SB/npm-shim:$SB/bin" bash "$FIXTURE/install/tools/playwright-cli.sh" check
+has healthy-node-check 'installed (1.2.3)'
+echo 'ok: broken npm shim is diagnosed and reinstalled; healthy CLI reports its version'
 
 # Master CLI dispatch: recording adapters, never installation of real tools.
 DISPATCH="$SB/dispatch"; mkdir -p "$DISPATCH"

@@ -32,14 +32,19 @@ EOF
 
 # Check if agent-browser is available
 check_installed() {
-  if command -v agent-browser >/dev/null 2>&1; then
-    local version; version="$(agent-browser --version 2>/dev/null || echo 'unknown')"
-    echo "✓ agent-browser is installed ($version)"
-    return 0
-  else
+  if ! command -v agent-browser >/dev/null 2>&1; then
     echo "✗ agent-browser is not installed"
     return 1
   fi
+
+  local version
+  if version="$(agent-browser --version 2>&1)"; then
+    echo "✓ agent-browser is installed ($version)"
+    return 0
+  fi
+  echo "✗ agent-browser is installed but not working" >&2
+  echo "$version" >&2
+  return 1
 }
 
 # Install or upgrade agent-browser

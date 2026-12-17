@@ -31,14 +31,19 @@ EOF
 
 # Check if playwright-cli is available
 check_installed() {
-  if command -v playwright-cli >/dev/null 2>&1; then
-    local version; version="$(playwright-cli --version 2>/dev/null || echo 'unknown')"
-    echo "✓ playwright-cli is installed ($version)"
-    return 0
-  else
+  if ! command -v playwright-cli >/dev/null 2>&1; then
     echo "✗ playwright-cli is not installed"
     return 1
   fi
+
+  local version
+  if version="$(playwright-cli --version 2>&1)"; then
+    echo "✓ playwright-cli is installed ($version)"
+    return 0
+  fi
+  echo "✗ playwright-cli is installed but not working" >&2
+  echo "$version" >&2
+  return 1
 }
 
 # Install or upgrade playwright-cli

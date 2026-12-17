@@ -75,6 +75,7 @@ Lizard supports the `complexity` skill. The skill also runs it through `uvx` or 
 
 The root installer uses npm for the browser CLIs. Agent Browser also provisions a browser.
 Chrome DevTools CLI requires a separately available browser. Linux browser dependencies can require separate system setup.
+If you change the active Node.js version, run `./install.sh --tool TOOL` for each npm CLI to install it for that version.
 Orca uses Homebrew on macOS and a source build on Linux.
 
 ### Platform Support

@@ -41,6 +41,7 @@ Explicit stdout and stderr remain separate.
 Root forwards `TOOLS_SKIP` and `TOOLS_INTERACTIVE`. Skip rules affect all-tool actions and reports, not an explicitly selected install.
 Existing substring skip behavior remains unchanged. Set `TOOLS_INTERACTIVE=0` to suppress supported prompts.
 Installation can need network access, privileges or interactive input. Adapters retain their existing install/reinstall behavior.
+If you change the active Node.js version, run `./install.sh --tool TOOL` for each npm CLI to install it for that version.
 
 See the [Tool Installation guide](../TOOL_INSTALLATION.md) for requirements, failures and troubleshooting.
 

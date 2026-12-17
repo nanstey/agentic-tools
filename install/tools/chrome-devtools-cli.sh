@@ -32,15 +32,20 @@ EOF
 
 # Check if chrome-devtools-cli is available
 check_installed() {
-  if command -v chrome-devtools >/dev/null 2>&1; then
-    local status; status="$(chrome-devtools status 2>/dev/null || echo 'status check failed')"
-    echo "✓ chrome-devtools-cli is installed"
-    echo "  Status: $status"
-    return 0
-  else
+  if ! command -v chrome-devtools >/dev/null 2>&1; then
     echo "✗ chrome-devtools-cli is not installed"
     return 1
   fi
+
+  local status
+  if status="$(chrome-devtools status 2>&1)"; then
+    echo "✓ chrome-devtools-cli is installed"
+    echo "  Status: $status"
+    return 0
+  fi
+  echo "✗ chrome-devtools-cli is installed but not working" >&2
+  echo "$status" >&2
+  return 1
 }
 
 # Install or upgrade chrome-devtools-cli
