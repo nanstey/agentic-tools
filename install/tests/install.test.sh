@@ -353,6 +353,22 @@ run durable 0 bash -euc '
 has durable 'dependencies ->'; has durable '(ok)'; has durable '[link] durable:'
 echo 'ok: durable dependency stamp installs once per metadata hash and links the CLI'
 
+# npm CLI adapters must reject broken Node shims and reinstall under the active Node.
+mkdir -p "$SB/npm-shim"
+printf '%s\\n' '#!/usr/bin/env bash' 'echo "playwright-cli is not provided by the active node" >&2; exit 1' >"$SB/npm-shim/playwright-cli"
+printf '%s\\n' '#!/usr/bin/env bash' 'printf "npm %s\\n" "$*" >>"$TEST_LOG"; cat >"$SB/npm-shim/playwright-cli" <<EOF' '#!/usr/bin/env bash' 'echo 1.2.3' 'EOF' 'chmod +x "$SB/npm-shim/playwright-cli"' >"$SB/npm-shim/npm"
+chmod +x "$SB/npm-shim/playwright-cli" "$SB/npm-shim/npm"
+run broken-node-check 1 env PATH="$SB/npm-shim:$SB/bin" bash "$FIXTURE/install/tools/playwright-cli.sh" check
+has broken-node-check 'installed but not working'
+grep -qF 'not provided by the active node' "$SB/broken-node-check.err" || fail 'broken shim diagnostic was hidden'
+: >"$TEST_LOG"
+run broken-node-install 0 env PATH="$SB/npm-shim:$SB/bin" bash "$FIXTURE/install/tools/playwright-cli.sh" install
+has broken-node-install 'installation complete'
+grep -qF 'npm install -g @playwright/cli@latest' "$TEST_LOG" || fail 'broken shim did not trigger npm install'
+run healthy-node-check 0 env PATH="$SB/npm-shim:$SB/bin" bash "$FIXTURE/install/tools/playwright-cli.sh" check
+has healthy-node-check 'installed (1.2.3)'
+echo 'ok: broken npm shim is diagnosed and reinstalled; healthy CLI reports its version'
+
 # Master CLI dispatch: recording adapters, never installation of real tools.
 DISPATCH="$SB/dispatch"; mkdir -p "$DISPATCH"
 cp "$FIXTURE/install/tools/install.sh" "$DISPATCH/"
